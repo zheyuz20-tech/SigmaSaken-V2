@@ -1,13 +1,3 @@
---[[
- SIGMASAKEN V2 | RELEASE 20.0 - NATIVE RAYFIELD LIST / SCRIPT EXTEND
- Native Rayfield Gen2 default theme and single-column controls. Neutral classic fallback.
- Mobile floating action shortcuts removed; menu launcher retained.
- Compatibility maintenance for Forsaken update 2026-11-28. Runtime not verified.
- Rayfield Gen2; automatic device detection. Made by xbolitas.
- Existing gameplay modules retained from release 12; not runtime verified.
- Named config profiles are stored in a new local JSON file.
-]]
-
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UIS = game:GetService("UserInputService")
