@@ -800,7 +800,7 @@ applyDeviceLayout=function(mode)
     holder.Position=UDim2.fromOffset(12,150)
     holder.Size=UDim2.new(1,-24,1,-164)
     headingSub.Text="Made by xbolitas  -  "..mode
-    build.Text="20.0"
+    build.Text="21.0"
     if navButtons.Keybinds then
         for _,button in ipairs(navButtons.Keybinds) do button.Visible=pc end
     end
@@ -2633,7 +2633,7 @@ local function resetEverything()
 end
 
 -- HOME
-card(home, "Overview", "Version 20.0 | Made by xbolitas.")
+card(home, "Overview", "Version 21.0 | Made by xbolitas.")
 card(home,"QUICK NAVIGATION","Search across all sections, use Next to jump to matching tabs, and Pin to keep your favorite tabs at the top.")
 card(home, "◉  PLAYER TOOLS", "Simple Player page for sprint and stamina; extras in Player Extras.")
 card(home, "◇  VISUAL TOOLS", "Player highlights, names, health, team colors and range filters.")
@@ -2656,7 +2656,7 @@ addAction(home, "Compatibility report", "Check character readiness and client bu
         .." | Root: "..tostring(r ~= nil)
         .." | Alive: "..tostring(h ~= nil and h.Health > 0)
         .." | Touch: "..tostring(UIS.TouchEnabled)
-    print("[SigmaSaken V2 20.0] "..report)
+    print("[SigmaSaken V2 21.0] "..report)
     notify(settings.characterReady() and "Character ready - see console" or "Character not ready - see console")
 end)
 
@@ -3735,7 +3735,7 @@ end)
 floating.Position = UDim2.fromOffset(18,
     math.floor((viewport.Y - 68)/2))
 
--- Release 20: native Rayfield list and the existing 100 UI actions.
+-- Release 21: compact native Rayfield list; retain legacy profile compatibility.
 -- No additional gameplay hooks are installed by Script Extend.
 settings.ExtendState = {}
 function Bindings.applyExtend(key, value)
@@ -3788,70 +3788,52 @@ function Bindings.applyExtend(key, value)
         return
     end
     settings.ExtendState[key]=value
+    if Bindings.refreshExtend then Bindings.refreshExtend(key,value) end
 end
 
 function Bindings.addScriptExtend(tab, window, mode)
-    local count=0
-    local function section(name)
-        tab:CreateSection({name=name})
+    local syncing = {}
+    local refreshers = {}
+    Bindings.refreshExtend = function(key, value)
+        if refreshers[key] then refreshers[key](value) end
     end
-    local function note(title,body)
-        window:Notify({title=title,content=tostring(body),duration=4})
+    local function notify(title, body)
+        pcall(function() window:Notify({title=title,content=tostring(body),duration=4}) end)
     end
-    local function button(name,action)
-        tab:CreateButton({name=name,callback=function()
-            local ok,err=pcall(action)
-            if not ok then note("Script Extend",tostring(err)) end
-        end})
-        count=count+1
-    end
-    local function preset(name,key,value)
-        button(name,function()
-            Bindings.applyExtend(key,value)
+    local function apply(key,value)
+        local ok,err=pcall(Bindings.applyExtend,key,value)
+        if ok then
             if Bindings.autoSave then Bindings.autoSave() end
-            note("Applied",name)
-        end)
+        else
+            notify("Script Extend",err)
+        end
     end
-    tab:CreateText({name="SCRIPT EXTEND / 100",text="Launcher styles, layout shortcuts and local diagnostics. No new gameplay automation."})
-    section("Launcher colors / 20")
-    local colors={
-        {"Crimson",232,72,95},{"Rose",255,112,150},{"Ruby",190,20,45},{"Coral",255,119,96},
-        {"Amber",255,180,51},{"Gold",235,205,100},{"Lime",177,230,80},{"Mint",95,235,172},
-        {"Emerald",30,190,115},{"Teal",35,205,205},{"Ice",150,225,255},{"Sky",85,170,255},
-        {"Cobalt",70,100,255},{"Indigo",105,75,220},{"Violet",165,90,255},{"Lavender",205,173,255},
-        {"Magenta",235,85,220},{"Pearl",240,240,250},{"Silver",175,185,200},{"Copper",190,115,75}
-    }
-    for _,c in ipairs(colors) do preset(c[1],"color",{c[2],c[3],c[4]}) end
-    section("Launcher size / 10")
-    for _,n in ipairs({48,52,56,60,64,68,76,88,100,112}) do preset(n.." px","size",n) end
-    section("Launcher placement / 10")
-    for _,p in ipairs({{"Top left",0,0},{"Top center",.5,0},{"Top right",1,0},{"Middle left",0,.5},{"Center",.5,.5},{"Middle right",1,.5},{"Bottom left",0,1},{"Bottom center",.5,1},{"Bottom right",1,1},{"Left lower",0,.75}}) do preset(p[1],"position",{p[2],p[3]}) end
-    section("Launcher transparency / 10")
-    for n=0,90,10 do preset(n.."% transparent","opacity",n) end
-    section("Launcher shape / 10")
-    for _,n in ipairs({0,5,10,15,20,25,30,35,40,50}) do preset(n==50 and "Circle" or ("Roundness "..n.."%"),"roundness",n) end
-    section("Launcher border / 10")
-    for _,n in ipairs({0,.5,1,1.5,2,2.5,3,3.5,4,5}) do preset("Border "..n.." px","border",n) end
-    section("Themes and language / 10")
-    for _,n in ipairs({"Default","Amethyst","Cobalt","Ember","Frost","Rose"}) do preset(n.." theme","theme",string.lower(n)) end
-    for _,p in ipairs({{"English","en"},{"Spanish","es"},{"French","fr"},{"German","de"}}) do preset(p[1],"locale",p[2]) end
-    section("Quick navigation / 10")
-    for _,n in ipairs({"Home","Player","Player Extras","Combat","Visuals","Camera","World","HUD","Audio","Config"}) do
-        local target=n
-        button("Open "..target,function() window:Navigate(target) end)
+    local function slider(name,key,minimum,maximum,initial)
+        local control=tab:CreateSlider({
+            name=name,range={minimum,maximum},increment=1,
+            value=math.clamp(tonumber(settings.ExtendState[key]) or initial,minimum,maximum),
+            forgetState=true,callback=function(v)
+                if not syncing[key] and type(v)=="number" then apply(key,v) end
+            end
+        })
+        refreshers[key]=function(v)
+            if not control or type(v)~="number" then return end
+            syncing[key]=true
+            pcall(function() control:Set(math.clamp(v,minimum,maximum),true) end)
+            syncing[key]=nil
+        end
     end
-    section("Local diagnostics / 10")
-    button("Screen size",function() local s=workspace.CurrentCamera.ViewportSize; note("Viewport",math.floor(s.X).." x "..math.floor(s.Y)) end)
-    button("Input mode",function() note("Device",mode.." | Touch: "..tostring(UIS.TouchEnabled).." | Keyboard: "..tostring(UIS.KeyboardEnabled)) end)
-    button("FPS sample",function() task.spawn(function() local t=os.clock(); for _=1,20 do RunService.RenderStepped:Wait() end; if not window.unloaded then note("Approximate FPS",math.floor(20/math.max(os.clock()-t,.001)+.5)) end end) end)
-    button("Network ping",function() note("Client ping estimate",math.floor(player:GetNetworkPing()*1000+.5).." ms (one-way estimate)") end)
-    button("Lua memory",function() note("Lua heap",string.format("%.1f MB",gcinfo()/1024)) end)
-    button("Roblox locale",function() note("Locale",game:GetService("LocalizationService").RobloxLocaleId) end)
-    button("Control count",function() note("Existing controls",#Bindings.controls.." registered + 100 extension actions") end)
-    button("Saved profiles",function() note("Local profiles",Bindings.profileNames and #Bindings.profileNames() or 0) end)
-    button("Storage support",function() note("File API",type(readfile)=="function" and type(writefile)=="function" and "Read/write API detected; persistence not tested" or "Read/write API unavailable") end)
-    button("Version info",function() note("SigmaSaken V2","Release 20.0 | Rayfield Gen2 | Made by xbolitas") end)
-    assert(count==100,"Script Extend action count: "..count)
+    tab:CreateSection({name="Launcher"})
+    slider("Launcher transparency","opacity",0,90,0)
+    slider("Launcher roundness","roundness",0,50,50)
+    slider("Launcher border","border",0,5,1)
+    tab:CreateButton({name="Reset launcher position",callback=function()
+        apply("position",{0,.5})
+    end})
+    tab:CreateSection({name="Diagnostics"})
+    tab:CreateButton({name="Storage support",callback=function()
+        notify("Local profiles",type(readfile)=="function" and type(writefile)=="function" and "File API available; persistence not tested" or "File API unavailable")
+    end})
 end
 
 -- Rayfield renders the existing registered settings; keep the native UI hidden as a fallback.
@@ -3880,11 +3862,22 @@ function Bindings.startRayfield(mode)
         pcall(function() window:Notify({title="Selected profile",content=Bindings.profileInput.Text,duration=3}) end)
     end})
     -- Existing JSON profile store is authoritative. Rayfield's own auto-save is disabled.
-    local skipped={ ["Window opacity"]=true, ["UI scale"]=true,
-        ["Recenter menu"]=true,["Restore default size"]=true }
+    -- Hide obsolete classic-UI controls and duplicate nonessential shortcuts.
+    -- Keep registered callbacks intact for legacy profiles and classic fallback.
+    local skippedByPage={
+        Home={["QUICK NAVIGATION"]=true,["Show controls"]=true},
+        Config={["Window opacity"]=true,["UI scale"]=true,
+            ["Recenter menu"]=true,["Restore default size"]=true,
+            ["Accent Glow"]=true,["Change accent theme"]=true,
+            ["Accent Theme"]=true,["Test animation"]=true,
+            ["⚙  STYLE & CONTROLS"]=true}
+    }
+    local function isSkipped(page,title)
+        return skippedByPage[page] and skippedByPage[page][title]==true
+    end
     for _, def in ipairs(Bindings.controls) do
         local tab=tabs[def.page]
-        if tab and not (def.page=="Config" and skipped[def.title]) then
+        if tab and not isSkipped(def.page,def.title) then
             local capture=def
             if capture.kind=="card" then
                 tab:CreateText({name=capture.title,text=capture.description})
@@ -3938,8 +3931,10 @@ function Bindings.startRayfield(mode)
         local ids={}
         local options={}
         for _,entry in ipairs(Bindings.order) do
-            local name=entry.category.." / "..entry.title
-            ids[name]=entry.id; table.insert(options,name)
+            if not isSkipped(entry.category,entry.title) then
+                local name=entry.category.." / "..entry.title
+                ids[name]=entry.id; table.insert(options,name)
+            end
         end
         table.sort(options)
         keys:CreateDropdown({name="Function",options=options,forgetState=true,
@@ -3986,4 +3981,4 @@ end
 
 -- Launch directly, using Rayfield's native loading and default appearance.
 Bindings.launch()
-print("SigmaSaken V2 Release 20.0 | Rayfield Gen2 Default | Made by xbolitas")
+print("SigmaSaken V2 Release 21.0 | Rayfield Gen2 Default | Made by xbolitas")
