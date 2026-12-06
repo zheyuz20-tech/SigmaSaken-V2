@@ -800,7 +800,7 @@ applyDeviceLayout=function(mode)
     holder.Position=UDim2.fromOffset(12,150)
     holder.Size=UDim2.new(1,-24,1,-164)
     headingSub.Text="Made by xbolitas  -  "..mode
-    build.Text="22.0"
+    build.Text="1.0"
     if navButtons.Keybinds then
         for _,button in ipairs(navButtons.Keybinds) do button.Visible=pc end
     end
@@ -2633,7 +2633,7 @@ local function resetEverything()
 end
 
 -- HOME
-card(home, "Overview", "Version 22.0 | Made by xbolitas.")
+card(home, "Overview", "Version 1.0 | Made by xbolitas.")
 card(home,"QUICK NAVIGATION","Search across all sections, use Next to jump to matching tabs, and Pin to keep your favorite tabs at the top.")
 card(home, "◉  PLAYER TOOLS", "Simple Player page for sprint and stamina; extras in Player Extras.")
 card(home, "◇  VISUAL TOOLS", "Player highlights, names, health, team colors and range filters.")
@@ -2656,7 +2656,7 @@ addAction(home, "Compatibility report", "Check character readiness and client bu
         .." | Root: "..tostring(r ~= nil)
         .." | Alive: "..tostring(h ~= nil and h.Health > 0)
         .." | Touch: "..tostring(UIS.TouchEnabled)
-    print("[SigmaSaken V2 22.0] "..report)
+    print("[SigmaSaken V2 1.0] "..report)
     notify(settings.characterReady() and "Character ready - see console" or "Character not ready - see console")
 end)
 
@@ -3837,7 +3837,7 @@ function Bindings.addScriptExtend(tab, window, mode)
 end
 
 
--- Release 22: cosmetic-only Fun stage and optional animated UI feedback.
+-- Release 1.0: cosmetic-only Fun stage and optional animated UI feedback.
 -- All stunt parts live inside a ViewportFrame, never in the game world.
 function Bindings.uiFeedback(message)
     if not settings.Animations or not settings.ShowToasts or not mainGui.Parent then return end
@@ -4170,4 +4170,4 @@ end
 
 -- Launch directly, using Rayfield's native loading and default appearance.
 Bindings.launch()
-print("SigmaSaken V2 Release 22.0 | Rayfield Gen2 Default | Made by xbolitas")
+print("SigmaSaken V2 Release 1.0 | Rayfield Gen2 Default | Made by xbolitas")
