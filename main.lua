@@ -800,7 +800,7 @@ applyDeviceLayout=function(mode)
     holder.Position=UDim2.fromOffset(12,150)
     holder.Size=UDim2.new(1,-24,1,-164)
     headingSub.Text="Made by xbolitas  -  "..mode
-    build.Text="1.0"
+    build.Text="1.01"
     if navButtons.Keybinds then
         for _,button in ipairs(navButtons.Keybinds) do button.Visible=pc end
     end
@@ -2633,7 +2633,7 @@ local function resetEverything()
 end
 
 -- HOME
-card(home, "Overview", "Version 1.0 | Made by xbolitas.")
+card(home, "Overview", "Version 1.01 | Made by xbolitas.")
 card(home,"QUICK NAVIGATION","Search across all sections, use Next to jump to matching tabs, and Pin to keep your favorite tabs at the top.")
 card(home, "◉  PLAYER TOOLS", "Simple Player page for sprint and stamina; extras in Player Extras.")
 card(home, "◇  VISUAL TOOLS", "Player highlights, names, health, team colors and range filters.")
@@ -2656,7 +2656,7 @@ addAction(home, "Compatibility report", "Check character readiness and client bu
         .." | Root: "..tostring(r ~= nil)
         .." | Alive: "..tostring(h ~= nil and h.Health > 0)
         .." | Touch: "..tostring(UIS.TouchEnabled)
-    print("[SigmaSaken V2 1.0] "..report)
+    print("[SigmaSaken V2 1.01] "..report)
     notify(settings.characterReady() and "Character ready - see console" or "Character not ready - see console")
 end)
 
@@ -3837,7 +3837,7 @@ function Bindings.addScriptExtend(tab, window, mode)
 end
 
 
--- Release 1.0: cosmetic-only Fun stage and optional animated UI feedback.
+-- Release 1.01: native character emotes and optional cosmetic Fun previews.
 -- All stunt parts live inside a ViewportFrame, never in the game world.
 function Bindings.uiFeedback(message)
     if not settings.Animations or not settings.ShowToasts or not mainGui.Parent then return end
@@ -3877,7 +3877,10 @@ function Bindings.addFun(tab)
     local serial=0
     local speed=100
     local loop=false
+    local previewOnly=false
     local lastName
+    local emoteName=""
+    local emoteBusy=false
     local poses={}
     local pi=math.pi
     local sin,cos=math.sin,math.cos
@@ -3914,6 +3917,7 @@ function Bindings.addFun(tab)
         if effect then effect:Destroy();effect=nil end
     end
     connect(mainGui.Destroying,stop)
+    connect(player.CharacterRemoving,stop)
     local function play(name)
         stop()
         lastName=name
@@ -3997,25 +4001,118 @@ function Bindings.addFun(tab)
         end
         task.delay(2.4,function() if root.Parent then root:Destroy() end;if effect==root then effect=nil end end)
     end
-    tab:CreateText({name="Fun Lab",text="Cosmetic sandbox: stunts play on a local preview avatar. No changes to your live character or other players."})
+    -- Native emotes are restricted to those exposed by the character's
+    -- applied description. Roblox and the experience control replication.
+    local function report(message)
+        Bindings.uiFeedback(message)
+        local win=settings.RayfieldWindow
+        if win then
+            pcall(function() win:Notify({title="Fun / Character Emotes",content=message,duration=4}) end)
+        end
+    end
+    local function availableEmotes()
+        local ch=player.Character
+        local hum=ch and ch:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health<=0 then return nil,{} end
+        local ok,emotes=pcall(function()
+            return hum:GetAppliedDescription():GetEmotes()
+        end)
+        if not ok or type(emotes)~="table" then return hum,{} end
+        local names={}
+        for name,ids in pairs(emotes) do
+            if type(name)=="string" and type(ids)=="table" and #ids>0 then
+                table.insert(names,name)
+            end
+        end
+        table.sort(names)
+        return hum,names
+    end
+    local function normalize(name)
+        return string.lower(name):gsub("[^%w]","")
+    end
+    local function playNative(requested,random)
+        if emoteBusy then report("An emote request is already in progress.");return end
+        local hum,names=availableEmotes()
+        if not hum or #names==0 then
+            report("No native emotes exposed by this character. Try the game's emote menu.")
+            return
+        end
+        local selected
+        if random then
+            selected=names[math.random(1,#names)]
+        else
+            local wanted=normalize(requested)
+            for _,name in ipairs(names) do
+                if normalize(name)==wanted then selected=name;break end
+            end
+        end
+        if not selected then
+            report("No matching equipped emote. Enable Preview Only to view the custom stunt.")
+            return
+        end
+        local animator=hum:FindFirstChildOfClass("Animator")
+        if not animator then report("No existing Animator; cannot verify emote support.");return end
+        stop()
+        local token=serial
+        emoteBusy=true
+        task.spawn(function()
+            local ok,played=pcall(function() return hum:PlayEmoteAsync(selected) end)
+            emoteBusy=false
+            if not mainGui.Parent or token~=serial or not hum.Parent or hum.Parent~=player.Character then return end
+            if ok and played==true then
+                report("Playing "..selected..". Other-player visibility depends on the game.")
+            else
+                report("Emote unavailable or blocked by this experience.")
+            end
+        end)
+    end
+    local function playSelected(name)
+        lastName=name
+        if previewOnly then play(name) else playNative(name,false) end
+    end
+    tab:CreateText({name="Fun Lab",text="Character mode uses native emotes available to your avatar. Other players may see supported emotes. Preview Only displays custom stunts locally."})
+    tab:CreateSection({name="Character Emotes"})
+    tab:CreateToggle({name="Preview Only",value=false,forgetState=true,callback=function(v)
+        previewOnly=v==true
+        stop()
+    end})
+    tab:CreateButton({name="List Available Emotes",callback=function()
+        local _,names=availableEmotes()
+        if #names==0 then report("No native emotes exposed by this character.");return end
+        report(table.concat(names,", "):sub(1,420))
+        print("[SigmaSaken V2] Available emotes: "..table.concat(names,", "))
+    end})
+    tab:CreateInput({name="Emote Name",placeholder="Enter an available emote name",forgetState=true,
+        callback=function(v) if type(v)=="string" then emoteName=v end end})
+    tab:CreateButton({name="Play Character Emote",callback=function()
+        if emoteName=="" then report("Enter an available emote name first.");return end
+        playNative(emoteName,false)
+    end})
+    tab:CreateButton({name="Random Character Emote",callback=function() playNative("",true) end})
+    tab:CreateButton({name="Open Roblox Emote Menu",callback=function()
+        local ok=pcall(function() game:GetService("GuiService"):SetEmotesMenuOpen(true) end)
+        if not ok then report("The Roblox emote menu is unavailable in this experience.") end
+    end})
     tab:CreateSection({name="Stunts"})
     local names={"Backflip","Frontflip","Double Backflip","Barrel Roll","360 Spin","Helicopter","Moonwalk","Robot Dance","Disco Dance","Windmill","Floss Dance","Running Man","Penguin Walk","Crab Walk","Pogo Jump","Wobble","Ragdoll Fall","Dramatic Faint","Invisible Chair","Floating Meditation","Tiny Mode","Giant Mode","Jelly Bounce","Celebration"}
     for _,name in ipairs(names) do
         local chosen=name
-        tab:CreateButton({name=chosen,callback=function() Bindings.uiFeedback(chosen);play(chosen) end})
+        tab:CreateButton({name=chosen,callback=function() playSelected(chosen) end})
     end
     tab:CreateSection({name="Troll effects - local only"})
     for _,name in ipairs({"Confetti","Stars","Bubbles","Rain"}) do
         local chosen=name
         tab:CreateButton({name=chosen,callback=function() Bindings.uiFeedback(chosen);burst(chosen) end})
     end
-    tab:CreateSection({name="Playback"})
+    tab:CreateSection({name="Preview Playback"})
     tab:CreateSlider({name="Animation Speed",range={25,200},increment=5,value=100,forgetState=true,
         callback=function(v) if type(v)=="number" then speed=math.clamp(v,25,200) end end})
     tab:CreateToggle({name="Loop Animations",value=false,forgetState=true,callback=function(v) loop=v==true end})
-    tab:CreateButton({name="Random Stunt",callback=function() play(names[math.random(1,#names)]) end})
-    tab:CreateButton({name="Replay Last",callback=function() if lastName then play(lastName) end end})
-    tab:CreateButton({name="Stop All Fun Effects",callback=stop})
+    tab:CreateButton({name="Random Stunt",callback=function()
+        if previewOnly then play(names[math.random(1,#names)]) else playNative("",true) end
+    end})
+    tab:CreateButton({name="Replay Last",callback=function() if lastName then playSelected(lastName) end end})
+    tab:CreateButton({name="Stop Preview and Effects",callback=stop})
 end
 
 -- Rayfield renders the existing registered settings; keep the native UI hidden as a fallback.
@@ -4170,4 +4267,4 @@ end
 
 -- Launch directly, using Rayfield's native loading and default appearance.
 Bindings.launch()
-print("SigmaSaken V2 Release 1.0 | Rayfield Gen2 Default | Made by xbolitas")
+print("SigmaSaken V2 Release 1.01 | Rayfield Gen2 Default | Made by xbolitas")
