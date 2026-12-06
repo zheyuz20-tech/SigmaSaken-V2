@@ -800,7 +800,7 @@ applyDeviceLayout=function(mode)
     holder.Position=UDim2.fromOffset(12,150)
     holder.Size=UDim2.new(1,-24,1,-164)
     headingSub.Text="Made by xbolitas  -  "..mode
-    build.Text="21.0"
+    build.Text="22.0"
     if navButtons.Keybinds then
         for _,button in ipairs(navButtons.Keybinds) do button.Visible=pc end
     end
@@ -2633,7 +2633,7 @@ local function resetEverything()
 end
 
 -- HOME
-card(home, "Overview", "Version 21.0 | Made by xbolitas.")
+card(home, "Overview", "Version 22.0 | Made by xbolitas.")
 card(home,"QUICK NAVIGATION","Search across all sections, use Next to jump to matching tabs, and Pin to keep your favorite tabs at the top.")
 card(home, "◉  PLAYER TOOLS", "Simple Player page for sprint and stamina; extras in Player Extras.")
 card(home, "◇  VISUAL TOOLS", "Player highlights, names, health, team colors and range filters.")
@@ -2656,7 +2656,7 @@ addAction(home, "Compatibility report", "Check character readiness and client bu
         .." | Root: "..tostring(r ~= nil)
         .." | Alive: "..tostring(h ~= nil and h.Health > 0)
         .." | Touch: "..tostring(UIS.TouchEnabled)
-    print("[SigmaSaken V2 21.0] "..report)
+    print("[SigmaSaken V2 22.0] "..report)
     notify(settings.characterReady() and "Character ready - see console" or "Character not ready - see console")
 end)
 
@@ -3836,6 +3836,188 @@ function Bindings.addScriptExtend(tab, window, mode)
     end})
 end
 
+
+-- Release 22: cosmetic-only Fun stage and optional animated UI feedback.
+-- All stunt parts live inside a ViewportFrame, never in the game world.
+function Bindings.uiFeedback(message)
+    if not settings.Animations or not settings.ShowToasts or not mainGui.Parent then return end
+    local now=os.clock()
+    if now-(settings.LastFeedback or 0)<.18 then return end
+    settings.LastFeedback=now
+    if settings.FeedbackPill then settings.FeedbackPill:Destroy() end
+    local pill=make("Frame",mainGui,{
+        AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,-52),
+        Size=UDim2.fromOffset(226,40),BackgroundColor3=Color3.fromRGB(28,28,32),
+        BorderSizePixel=0,ZIndex=30,ClipsDescendants=true
+    })
+    settings.FeedbackPill=pill
+    rounded(pill,100)
+    outline(pill,Color3.fromRGB(154,157,166),1,.25)
+    local text=label(pill,settings.readable(tostring(message)),12,true)
+    text.Size=UDim2.new(1,-20,1,-4);text.Position=UDim2.fromOffset(10,0)
+    text.TextXAlignment=Enum.TextXAlignment.Center;text.ZIndex=31
+    local line=make("Frame",pill,{AnchorPoint=Vector2.new(.5,1),Position=UDim2.fromScale(.5,1),
+        Size=UDim2.new(1,-16,0,2),BackgroundColor3=Color3.fromRGB(175,180,190),
+        BorderSizePixel=0,ZIndex=31})
+    rounded(line,100)
+    tween(pill,.36,{Position=UDim2.new(.5,0,0,18)},Enum.EasingStyle.Back)
+    tween(line,1.05,{Size=UDim2.fromOffset(0,2)},Enum.EasingStyle.Linear)
+    task.delay(1.05,function()
+        if not pill.Parent then return end
+        tween(pill,.25,{Position=UDim2.new(.5,0,0,-55),BackgroundTransparency=1})
+        task.delay(.28,function()
+            if settings.FeedbackPill==pill then settings.FeedbackPill=nil end
+            if pill.Parent then pill:Destroy() end
+        end)
+    end)
+end
+
+function Bindings.addFun(tab)
+    local stage, render, effect
+    local serial=0
+    local speed=100
+    local loop=false
+    local lastName
+    local poses={}
+    local pi=math.pi
+    local sin,cos=math.sin,math.cos
+    local tau=2*pi
+    -- Pose format: x, y, z, pitch, yaw, roll, armL, armR, legL, legR, scale.
+    poses["Backflip"]=function(t,u) return 0,1.8*sin(pi*u),0,-tau*u,0,0,-sin(pi*u),-sin(pi*u),1.1*sin(pi*u),1.1*sin(pi*u),1 end
+    poses["Frontflip"]=function(t,u) return 0,1.7*sin(pi*u),0,tau*u,0,0,-.8,-.8,.7,.7,1 end
+    poses["Double Backflip"]=function(t,u) return 0,2*sin(pi*u),0,-2*tau*u,0,0,-.7,-.7,.9,.9,1 end
+    poses["Barrel Roll"]=function(t,u) return .6*sin(tau*u),1.2*sin(pi*u),0,0,0,tau*u,.3,-.3,0,0,1 end
+    poses["360 Spin"]=function(t,u) return 0,.3*sin(pi*u),0,0,tau*u,0,.4,-.4,0,0,1 end
+    poses["Helicopter"]=function(t,u) return 0,.8+.25*sin(5*t),0,0,5*t,0,1.4,-1.4,0,0,1 end
+    poses["Moonwalk"]=function(t,u) return -1.5+3*u,0,0,0,pi/2,0,.35*sin(8*t),-.35*sin(8*t),.6*sin(8*t),-.6*sin(8*t),1 end
+    poses["Robot Dance"]=function(t,u) local a=math.floor(t*5)%4*pi/4;return 0,0,0,0,.4*sin(3*t),.12*sin(5*t),a,-a,a/3,-a/3,1 end
+    poses["Disco Dance"]=function(t,u) return .5*sin(5*t),.12*math.abs(sin(8*t)),0,0,.5*sin(4*t),.12*sin(6*t),1.3*sin(6*t),1.3*cos(6*t),.4*sin(6*t),-.4*sin(6*t),1 end
+    poses["Windmill"]=function(t,u) return 0,.2,0,0,.25*sin(3*t),0,5*t,-5*t,0,0,1 end
+    poses["Floss Dance"]=function(t,u) return .25*sin(7*t),0,0,0,.3*sin(7*t),0,1.3*sin(7*t),1.3*sin(7*t),.15*cos(7*t),-.15*cos(7*t),1 end
+    poses["Running Man"]=function(t,u) return 0,.2*math.abs(sin(8*t)),0,.15,0,0,.9*sin(8*t),-.9*sin(8*t),-1.0*sin(8*t),1.0*sin(8*t),1 end
+    poses["Penguin Walk"]=function(t,u) return .8*sin(2*t),0,0,0,0,.25*sin(8*t),.12,-.12,.2*sin(8*t),-.2*sin(8*t),1 end
+    poses["Crab Walk"]=function(t,u) return sin(3*t),-.2,0,0,0,.08*sin(9*t),1.4,-1.4,.4*sin(9*t),-.4*sin(9*t),1 end
+    poses["Pogo Jump"]=function(t,u) return 0,1.4*math.abs(sin(4*t)),0,0,0,0,-.3,-.3,.25,.25,1 end
+    poses["Wobble"]=function(t,u) return .35*sin(6*t),0,0,.16*sin(4*t),.2*cos(5*t),.35*sin(6*t),.6*sin(7*t),.6*cos(7*t),0,0,1 end
+    poses["Ragdoll Fall"]=function(t,u) return 0,-.5*u,0,pi/2*u,0,.5*sin(6*t),sin(6*t),cos(7*t),sin(5*t),cos(5*t),1 end
+    poses["Dramatic Faint"]=function(t,u) return -.5*u,-.65*u,0,0,0,-pi/2*u,1.2*u,.9*u,.3,.2,1 end
+    poses["Invisible Chair"]=function(t,u) return 0,-.55,0,0,0,0,-.8,-.8,-pi/2,-pi/2,1 end
+    poses["Floating Meditation"]=function(t,u) return 0,.8+.2*sin(3*t),0,0,.6*t,0,.65,.65,-1.1,-1.1,1 end
+    poses["Tiny Mode"]=function(t,u) return 0,-.3,0,0,2*t,0,.5*sin(4*t),-.5*sin(4*t),0,0,.35+.1*sin(3*t) end
+    poses["Giant Mode"]=function(t,u) return 0,.4,0,0,.5*sin(2*t),0,.2,-.2,0,0,1.35+.15*sin(3*t) end
+    poses["Jelly Bounce"]=function(t,u) return 0,.35*math.abs(sin(6*t)),0,0,0,.15*sin(6*t),.3,-.3,0,0,1+.18*sin(6*t) end
+    poses["Celebration"]=function(t,u) return 0,.7*math.abs(sin(5*t)),0,0,.6*sin(4*t),0,-2.5,-2.5,.4*sin(5*t),-.4*sin(5*t),1 end
+    local function stop()
+        serial=serial+1
+        if render then render:Disconnect();render=nil end
+        if stage then stage:Destroy();stage=nil end
+        if effect then effect:Destroy();effect=nil end
+    end
+    connect(mainGui.Destroying,stop)
+    local function play(name)
+        stop()
+        lastName=name
+        if not poses[name] or not mainGui.Parent then return end
+        local token=serial
+        local screen=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(800,600)
+        local w=math.min(245,screen.X-24)
+        stage=make("Frame",mainGui,{AnchorPoint=Vector2.new(1,1),Position=UDim2.new(1,-12,1,-18),
+            Size=UDim2.fromOffset(w,204),BackgroundColor3=Color3.fromRGB(24,24,28),BorderSizePixel=0,
+            ZIndex=24,ClipsDescendants=true})
+        rounded(stage,18);outline(stage,Color3.fromRGB(145,150,160),1,.25)
+        local sc=make("UIScale",stage,{Scale=.8})
+        tween(sc,.38,{Scale=1},Enum.EasingStyle.Back)
+        local heading=label(stage,name.." / Preview",12,true)
+        heading.Position=UDim2.fromOffset(12,5);heading.Size=UDim2.new(1,-55,0,25);heading.ZIndex=26
+        local closeButton=make("TextButton",stage,{AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-7,0,7),
+            Size=UDim2.fromOffset(26,26),Text="X",TextSize=12,Font=Enum.Font.GothamBold,
+            TextColor3=P.white,BackgroundColor3=P.dim,AutoButtonColor=false,ZIndex=27})
+        rounded(closeButton,100)
+        closeButton.Activated:Connect(stop)
+        local view=make("ViewportFrame",stage,{Position=UDim2.fromOffset(8,37),Size=UDim2.new(1,-16,1,-53),
+            BackgroundColor3=Color3.fromRGB(15,15,19),BorderSizePixel=0,ZIndex=25,
+            Ambient=Color3.fromRGB(160,160,160),LightColor=Color3.fromRGB(255,255,255),LightDirection=Vector3.new(-1,-1,-1)})
+        rounded(view,14)
+        local world=make("WorldModel",view,{})
+        local cam=make("Camera",view,{CFrame=CFrame.lookAt(Vector3.new(5,3.8,11),Vector3.new(0,2,0)),FieldOfView=37})
+        view.CurrentCamera=cam
+        local function part(n,size,color)
+            return make("Part",world,{Name=n,Size=size,Color=color,Anchored=true,CanCollide=false,CanTouch=false,CanQuery=false,Material=Enum.Material.SmoothPlastic})
+        end
+        local skin=Color3.fromRGB(245,196,142)
+        local shirt=Color3.fromRGB(105,129,196)
+        local pants=Color3.fromRGB(67,73,95)
+        local baseSizes={Vector3.new(1.35,1.4,.7),Vector3.new(.93,.93,.93),Vector3.new(.48,1.35,.48),Vector3.new(.48,1.35,.48),Vector3.new(.57,1.35,.57),Vector3.new(.57,1.35,.57)}
+        local parts={part("Torso",baseSizes[1],shirt),part("Head",baseSizes[2],skin),
+            part("LeftArm",baseSizes[3],skin),part("RightArm",baseSizes[4],skin),
+            part("LeftLeg",baseSizes[5],pants),part("RightLeg",baseSizes[6],pants)}
+        local progress=make("Frame",stage,{Position=UDim2.new(0,12,1,-9),Size=UDim2.new(0,0,0,3),
+            BackgroundColor3=Color3.fromRGB(180,185,195),BorderSizePixel=0,ZIndex=26})
+        rounded(progress,100)
+        local elapsed=0
+        local duration=(name=="Backflip" or name=="Frontflip" or name=="Double Backflip" or name=="Barrel Roll" or name=="360 Spin") and 1.8 or 4
+        render=RunService.RenderStepped:Connect(function(dt)
+            if token~=serial or not stage or not stage.Parent then stop();return end
+            elapsed=elapsed+math.min(dt,.1)*speed/100
+            local u=math.clamp(elapsed/duration,0,1)
+            local x,y,z,rx,ry,rz,a,b,c,d,k=poses[name](elapsed,u)
+            k=k or 1
+            local root=CFrame.new(x,2+y,z)*CFrame.Angles(rx,ry,rz)
+            local function limb(i,px,py,angle,drop)
+                parts[i].Size=baseSizes[i]*k
+                parts[i].CFrame=root*CFrame.new(px*k,py*k,0)*CFrame.Angles(angle,0,0)*CFrame.new(0,-drop*k,0)
+            end
+            limb(1,0,0,0,0)
+            limb(2,0,1.13,0,0)
+            limb(3,-.94,.6,a,.55)
+            limb(4,.94,.6,b,.55)
+            limb(5,-.35,-.65,c,.62)
+            limb(6,.35,-.65,d,.62)
+            progress.Size=UDim2.new(u,-12*u,0,3)
+            if u>=1 then
+                if loop then elapsed=0 else render:Disconnect();render=nil end
+            end
+        end)
+    end
+    local function burst(kind)
+        if effect then effect:Destroy() end
+        effect=make("Frame",mainGui,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Active=false,ZIndex=32})
+        local root=effect
+        local count=kind=="Confetti" and 42 or 24
+        for i=1,count do
+            local color=Color3.fromHSV(i/count,.55,1)
+            local glyph=kind=="Rain" and "I" or kind=="Stars" and "*" or kind=="Bubbles" and "O" or "+"
+            local p=label(root,glyph,math.random(15,26),true,color)
+            p.Size=UDim2.fromOffset(26,26);p.TextXAlignment=Enum.TextXAlignment.Center;p.ZIndex=33
+            local x=math.random(10,90)/100
+            p.Position=UDim2.fromScale(x,kind=="Bubbles" and 1.03 or -.06)
+            local target=UDim2.fromScale(math.clamp(x+math.random(-12,12)/100,0,1),kind=="Bubbles" and -.06 or 1.05)
+            local time=1.1+math.random()*1.1
+            TweenService:Create(p,TweenInfo.new(time,Enum.EasingStyle.Sine),{Position=target,Rotation=kind=="Rain" and 0 or math.random(-210,210),TextTransparency=1}):Play()
+        end
+        task.delay(2.4,function() if root.Parent then root:Destroy() end;if effect==root then effect=nil end end)
+    end
+    tab:CreateText({name="Fun Lab",text="Cosmetic sandbox: stunts play on a local preview avatar. No changes to your live character or other players."})
+    tab:CreateSection({name="Stunts"})
+    local names={"Backflip","Frontflip","Double Backflip","Barrel Roll","360 Spin","Helicopter","Moonwalk","Robot Dance","Disco Dance","Windmill","Floss Dance","Running Man","Penguin Walk","Crab Walk","Pogo Jump","Wobble","Ragdoll Fall","Dramatic Faint","Invisible Chair","Floating Meditation","Tiny Mode","Giant Mode","Jelly Bounce","Celebration"}
+    for _,name in ipairs(names) do
+        local chosen=name
+        tab:CreateButton({name=chosen,callback=function() Bindings.uiFeedback(chosen);play(chosen) end})
+    end
+    tab:CreateSection({name="Troll effects - local only"})
+    for _,name in ipairs({"Confetti","Stars","Bubbles","Rain"}) do
+        local chosen=name
+        tab:CreateButton({name=chosen,callback=function() Bindings.uiFeedback(chosen);burst(chosen) end})
+    end
+    tab:CreateSection({name="Playback"})
+    tab:CreateSlider({name="Animation Speed",range={25,200},increment=5,value=100,forgetState=true,
+        callback=function(v) if type(v)=="number" then speed=math.clamp(v,25,200) end end})
+    tab:CreateToggle({name="Loop Animations",value=false,forgetState=true,callback=function(v) loop=v==true end})
+    tab:CreateButton({name="Random Stunt",callback=function() play(names[math.random(1,#names)]) end})
+    tab:CreateButton({name="Replay Last",callback=function() if lastName then play(lastName) end end})
+    tab:CreateButton({name="Stop All Fun Effects",callback=stop})
+end
+
 -- Rayfield renders the existing registered settings; keep the native UI hidden as a fallback.
 function Bindings.startRayfield(mode)
     local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
@@ -3851,6 +4033,7 @@ function Bindings.startRayfield(mode)
     local names={"Home","Player","Player Extras","Combat","Visuals","Camera","World","HUD","Audio","Config"}
     for _, name in ipairs(names) do tabs[name]=window:CreateTab({name=name}) end
     local extension=window:CreateTab({name="Script Extend"})
+    local funTab=window:CreateTab({name="Fun"})
     local cfg=tabs.Config
     cfg:CreateSection({name="Profiles"})
     cfg:CreateInput({name="Config Name", value=Bindings.profileInput.Text,
@@ -3888,7 +4071,10 @@ function Bindings.startRayfield(mode)
                     local control=tab:CreateToggle({name=capture.title,description=capture.description,
                         flag="SigmaV2_"..key,value=settings[key]==true,forgetState=true,
                         callback=function(v)
-                            if not syncing[key] and type(v)=="boolean" and settings[key]~=v then entry.perform() end
+                            if not syncing[key] and type(v)=="boolean" and settings[key]~=v then
+                                entry.perform()
+                                Bindings.uiFeedback(capture.title..(v and " ON" or " OFF"))
+                            end
                         end})
                     local original=toggleRefresh[key]
                     toggleRefresh[key]=function()
@@ -3906,7 +4092,9 @@ function Bindings.startRayfield(mode)
                 local control=tab:CreateSlider({name=capture.title,
                     flag="SigmaV2_"..id,range={capture.minimum,capture.maximum},increment=1,
                     value=capture.value or capture.initial,forgetState=true,
-                    callback=function(v) if not syncing[id] and type(v)=="number" then original(v) end end})
+                    callback=function(v) if not syncing[id] and type(v)=="number" then
+                         original(v);Bindings.uiFeedback(capture.title..": "..tostring(v))
+                     end end})
                 capture.apply=function(v)
                     original(v)
                     if control then
@@ -3920,7 +4108,7 @@ function Bindings.startRayfield(mode)
                 local entry=Bindings.registry["Action:"..capture.page..":"..capture.title]
                 if entry then
                     tab:CreateButton({name=capture.title,description=capture.description,
-                    callback=function() entry.perform() end})
+                    callback=function() entry.perform();Bindings.uiFeedback(capture.title) end})
                 end
             end
         end
@@ -3953,6 +4141,7 @@ function Bindings.startRayfield(mode)
         end})
     cfg:CreateButton({name="Hide to optional Sigma launcher",callback=hideMenu})
     Bindings.addScriptExtend(extension,window,mode)
+    Bindings.addFun(funTab)
     main.Visible=false
     floating.Visible=false
     isOpen=true
@@ -3981,4 +4170,4 @@ end
 
 -- Launch directly, using Rayfield's native loading and default appearance.
 Bindings.launch()
-print("SigmaSaken V2 Release 21.0 | Rayfield Gen2 Default | Made by xbolitas")
+print("SigmaSaken V2 Release 22.0 | Rayfield Gen2 Default | Made by xbolitas")
