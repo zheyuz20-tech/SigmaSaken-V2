@@ -800,7 +800,7 @@ applyDeviceLayout=function(mode)
     holder.Position=UDim2.fromOffset(12,150)
     holder.Size=UDim2.new(1,-24,1,-164)
     headingSub.Text="Made by xbolitas  -  "..mode
-    build.Text="1.01"
+    build.Text="1.02"
     if navButtons.Keybinds then
         for _,button in ipairs(navButtons.Keybinds) do button.Visible=pc end
     end
@@ -2614,6 +2614,7 @@ local function setToggle(key, value)
     if Bindings.autoSave then Bindings.autoSave() end
 end
 local function resetEverything()
+    if settings.restorePerformance then pcall(settings.restorePerformance) end
     for _, key in ipairs({
         "Sprint", "Speed", "Noclip", "JumpBoost", "InfiniteJump",
         "Stamina", "ESP", "Names", "Distance", "Fullbright",
@@ -2633,7 +2634,7 @@ local function resetEverything()
 end
 
 -- HOME
-card(home, "Overview", "Version 1.01 | Made by xbolitas.")
+card(home, "Overview", "Version 1.02 | Made by xbolitas.")
 card(home,"QUICK NAVIGATION","Search across all sections, use Next to jump to matching tabs, and Pin to keep your favorite tabs at the top.")
 card(home, "◉  PLAYER TOOLS", "Simple Player page for sprint and stamina; extras in Player Extras.")
 card(home, "◇  VISUAL TOOLS", "Player highlights, names, health, team colors and range filters.")
@@ -2645,7 +2646,7 @@ addAction(home, "Show controls", "Test the animated notification", function()
     notify("SigmaSaken V2 is ready")
 end)
 addAction(home, "Reset all local effects", "Restore the movement, camera and world", resetEverything)
-card(home, "COMPATIBILITY CHECK", "November 28 update: character lifecycle maintenance. Live game compatibility is not verified.")
+card(home, "COMPATIBILITY CHECK", "December 4 update reviewed externally. Diagnostics check current client objects only; live ability compatibility is unverified.")
 addAction(home, "Compatibility report", "Check character readiness and client build; see console for details", function()
     local c = player.Character
     local h = c and c:FindFirstChildOfClass("Humanoid")
@@ -2656,7 +2657,16 @@ addAction(home, "Compatibility report", "Check character readiness and client bu
         .." | Root: "..tostring(r ~= nil)
         .." | Alive: "..tostring(h ~= nil and h.Health > 0)
         .." | Touch: "..tostring(UIS.TouchEnabled)
-    print("[SigmaSaken V2 1.01] "..report)
+        .." | Animator: "..tostring(h ~= nil and h:FindFirstChildOfClass("Animator") ~= nil)
+        .." | Players folder: "..tostring(workspace:FindFirstChild("Players") ~= nil)
+        .." | Camera: "..tostring(workspace.CurrentCamera ~= nil)
+    local rs=game:GetService("ReplicatedStorage")
+    local modules=rs:FindFirstChild("Modules")
+    local network=modules and modules:FindFirstChild("Network")
+    local remote=network and network:FindFirstChild("RemoteEvent")
+    report=report.." | Existing ability remote: "..tostring(remote~=nil and remote:IsA("RemoteEvent"))
+    print("[SigmaSaken V2 1.02] "..report)
+    print("[SigmaSaken V2] Object checks only; ability responses and server compatibility are untested.")
     notify(settings.characterReady() and "Character ready - see console" or "Character not ready - see console")
 end)
 
@@ -4115,6 +4125,166 @@ function Bindings.addFun(tab)
     tab:CreateButton({name="Stop Preview and Effects",callback=stop})
 end
 
+-- V1.02: reversible local graphics settings, scoped to static scenery.
+function Bindings.addPerformance(tab,window)
+    local mode="Off"
+    local changed=setmetatable({},{__mode="k"})
+    local generation=0
+    local pending={}
+    local queued=false
+    local closed=false
+    local presets={
+        Low={shadows=true,water=true},
+        Medium={shadows=true,water=true,materials=true},
+        Extreme={shadows=true,water=true,materials=true,textures=true,particles=true,trails=true,bloom=true},
+        ["Map Textures Only"]={textures=true},
+        ["Map Particles Only"]={particles=true,trails=true},
+        ["Post Effects Only"]={bloom=true}
+    }
+    local function note(message)
+        pcall(function() window:Notify({title="Performance",content=message,duration=4}) end)
+    end
+    local function set(obj,key,value)
+        local ok,current=pcall(function() return obj[key] end)
+        if not ok or current==value then return end
+        local rec=changed[obj]
+        if not rec then rec={};changed[obj]=rec end
+        if not rec[key] then rec[key]={original=current,applied=value} end
+        local applied=pcall(function() obj[key]=value end)
+        if applied then rec[key].applied=value else rec[key]=nil end
+    end
+    local function restore()
+        generation=generation+1
+        table.clear(pending)
+        mode="Off"
+        for obj,properties in pairs(changed) do
+            if obj.Parent then
+                for key,rec in pairs(properties) do
+                    pcall(function()
+                        if obj[key]==rec.applied then obj[key]=rec.original end
+                    end)
+                end
+            end
+        end
+        table.clear(changed)
+    end
+    local function isScenery(obj)
+        local node=obj
+        local part=nil
+        local foundMap=false
+        while node and node~=workspace do
+            if node:IsA("BasePart") and not part then part=node end
+            local name=string.lower(node.Name)
+            if name=="players" or name=="survivors" or name=="killers"
+                or name=="characters" or name=="effects" or name=="abilities"
+                or name=="generators" or name=="generator" or name=="items"
+                or name=="projectiles" or name=="pizza" or name=="objectives"
+                or name=="hitboxes" or node:IsA("Tool") then return false end
+            if node:IsA("Model") and node:FindFirstChildOfClass("Humanoid") then return false end
+            if name=="map" or name=="maps" or name=="environment" or name=="scenery" then foundMap=true end
+            node=node.Parent
+        end
+        return node==workspace and foundMap and part~=nil and part.Anchored
+    end
+    local function apply(obj,options)
+        if not obj.Parent then return end
+        if obj:IsA("Terrain") then
+            if options.water then
+                set(obj,"WaterWaveSize",0)
+                set(obj,"WaterWaveSpeed",0)
+                set(obj,"WaterReflectance",0)
+            end
+            return
+        end
+        if options.bloom and obj.Parent==Lighting and (obj:IsA("BloomEffect") or obj:IsA("SunRaysEffect")) then
+            set(obj,"Enabled",false)
+            return
+        end
+        if not isScenery(obj) then return end
+        if obj:IsA("BasePart") then
+            if options.shadows then set(obj,"CastShadow",false) end
+            if options.materials then
+                set(obj,"Material",Enum.Material.SmoothPlastic)
+                set(obj,"Reflectance",0)
+            end
+            if options.textures and obj:IsA("MeshPart") then set(obj,"TextureID","") end
+        elseif options.textures and (obj:IsA("Decal") or obj:IsA("Texture")) then
+            set(obj,"Transparency",1)
+        elseif options.textures and obj:IsA("SpecialMesh") then
+            set(obj,"TextureId","")
+        elseif options.particles and obj:IsA("ParticleEmitter") then
+            set(obj,"Enabled",false)
+        elseif options.trails and (obj:IsA("Trail") or obj:IsA("Beam")) then
+            set(obj,"Enabled",false)
+        end
+    end
+    local function scan(token,objects,options)
+        for i,obj in ipairs(objects) do
+            if closed or generation~=token then return end
+            apply(obj,options)
+            if i%150==0 then task.wait() end
+        end
+    end
+    local function selectMode(name)
+        restore()
+        if closed or not presets[name] then return end
+        mode=name
+        local token=generation
+        local options=presets[name]
+        task.spawn(function()
+            scan(token,workspace:GetDescendants(),options)
+            if generation~=token or closed then return end
+            scan(token,Lighting:GetDescendants(),options)
+            if generation==token and not closed then note(name.." graphics applied") end
+        end)
+    end
+    local function onAdded(obj)
+        if closed or not presets[mode] then return end
+        table.insert(pending,obj)
+        if queued then return end
+        queued=true
+        task.defer(function()
+            queued=false
+            local list=pending
+            pending={}
+            local options=presets[mode]
+            if options and not closed then scan(generation,list,options) end
+        end)
+    end
+    connect(workspace.DescendantAdded,onAdded)
+    connect(Lighting.DescendantAdded,onAdded)
+    settings.restorePerformance=restore
+    connect(mainGui.Destroying,function() closed=true;restore() end)
+    tab:CreateText({name="FPS Boost",text="Local graphics only. Extreme can hide decorative map cues. Settings reset on unload and are not saved to profiles. FPS gains depend on hardware."})
+    tab:CreateSection({name="Graphics presets"})
+    for _,name in ipairs({"Low","Medium","Extreme","Map Textures Only","Map Particles Only","Post Effects Only"}) do
+        local selected=name
+        tab:CreateButton({name=selected=="Extreme" and "Potato Mode / Extreme" or selected,callback=function() selectMode(selected) end})
+    end
+    tab:CreateButton({name="Restore Graphics",callback=function() restore();note("Original tracked graphics restored") end})
+    tab:CreateSection({name="Performance diagnostics"})
+    local measuring=false
+    tab:CreateButton({name="Measure FPS",callback=function()
+        if measuring or closed then return end
+        measuring=true
+        task.spawn(function()
+            local start=os.clock()
+            local frames=0
+            repeat
+                RunService.RenderStepped:Wait()
+                frames=frames+1
+            until closed or os.clock()-start>=1.5
+            measuring=false
+            if not closed then note(string.format("Approx. %.1f FPS | %s",frames/math.max(os.clock()-start,.001),mode)) end
+        end)
+    end})
+    tab:CreateButton({name="Graphics Status",callback=function()
+        local objects=0
+        for obj in pairs(changed) do if obj.Parent then objects=objects+1 end end
+        note(mode.." | Modified objects: "..objects)
+    end})
+end
+
 -- Rayfield renders the existing registered settings; keep the native UI hidden as a fallback.
 function Bindings.startRayfield(mode)
     local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
@@ -4131,6 +4301,7 @@ function Bindings.startRayfield(mode)
     for _, name in ipairs(names) do tabs[name]=window:CreateTab({name=name}) end
     local extension=window:CreateTab({name="Script Extend"})
     local funTab=window:CreateTab({name="Fun"})
+    local performanceTab=window:CreateTab({name="Performance"})
     local cfg=tabs.Config
     cfg:CreateSection({name="Profiles"})
     cfg:CreateInput({name="Config Name", value=Bindings.profileInput.Text,
@@ -4239,6 +4410,7 @@ function Bindings.startRayfield(mode)
     cfg:CreateButton({name="Hide to optional Sigma launcher",callback=hideMenu})
     Bindings.addScriptExtend(extension,window,mode)
     Bindings.addFun(funTab)
+    Bindings.addPerformance(performanceTab,window)
     main.Visible=false
     floating.Visible=false
     isOpen=true
@@ -4267,4 +4439,4 @@ end
 
 -- Launch directly, using Rayfield's native loading and default appearance.
 Bindings.launch()
-print("SigmaSaken V2 Release 1.01 | Rayfield Gen2 Default | Made by xbolitas")
+print("SigmaSaken V2 Release 1.02 | Rayfield Gen2 Default | Made by xbolitas")
