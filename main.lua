@@ -800,7 +800,7 @@ applyDeviceLayout=function(mode)
     holder.Position=UDim2.fromOffset(12,150)
     holder.Size=UDim2.new(1,-24,1,-164)
     headingSub.Text="Made by xbolitas  -  "..mode
-    build.Text="1.03"
+    build.Text="1.04"
     if navButtons.Keybinds then
         for _,button in ipairs(navButtons.Keybinds) do button.Visible=pc end
     end
@@ -2634,11 +2634,11 @@ local function resetEverything()
 end
 
 -- HOME
-card(home, "Overview", "Version 1.03 | Made by xbolitas.")
+card(home, "Overview", "Version 1.04 | Made by xbolitas.")
 card(home,"QUICK NAVIGATION","Search across all sections, use Next to jump to matching tabs, and Pin to keep your favorite tabs at the top.")
 card(home, "◉  PLAYER TOOLS", "Simple Player page for sprint and stamina; extras in Player Extras.")
 card(home, "◇  VISUAL TOOLS", "Player highlights, names, health, team colors and range filters.")
-card(home, "⚔  KILLER COMBAT", "Updated Block request for mobile. Combat tab has TEST BLOCK NOW + Auto Block Debug.")
+card(home, "⚔  KILLER COMBAT", "Killer radar is in Combat. Guest 1337 block and punch controls and diagnostics are in Auto.")
 card(home, "◈  CAMERA + WORLD", "FOV, spectating, zoom, lighting and effects.")
 card(home, "▤  HUD + AUDIO", "Live FPS, position, speed, health, player count and local audio.")
 card(home, "ⓘ  HOW IT WORKS", "Client-only controls: a game server can override movement and stamina.")
@@ -2665,7 +2665,7 @@ addAction(home, "Compatibility report", "Check character readiness and client bu
     local network=modules and modules:FindFirstChild("Network")
     local remote=network and network:FindFirstChild("RemoteEvent")
     report=report.." | Existing ability remote: "..tostring(remote~=nil and remote:IsA("RemoteEvent"))
-    print("[SigmaSaken V2 1.03] "..report)
+    print("[SigmaSaken V2 1.04] "..report)
     print("[SigmaSaken V2] Object checks only; ability responses and server compatibility are untested.")
     notify(settings.characterReady() and "Character ready - see console" or "Character not ready - see console")
 end)
@@ -4475,7 +4475,7 @@ function Bindings.startRayfield(mode)
     settings.RayfieldWindow=window
     settings.SigmaEnv.SigmaSakenRayfieldV2=window
     local tabs, syncing = {}, {}
-    local names={"Home","Player","Player Extras","Combat","Visuals","Camera","World","HUD","Audio","Config"}
+    local names={"Home","Player","Player Extras","Combat","Auto","Visuals","Camera","World","HUD","Audio","Config"}
     for _, name in ipairs(names) do tabs[name]=window:CreateTab({name=name}) end
     local extension=window:CreateTab({name="Script Extend"})
     local funTab=window:CreateTab({name="Fun"})
@@ -4505,8 +4505,35 @@ function Bindings.startRayfield(mode)
     local function isSkipped(page,title)
         return skippedByPage[page] and skippedByPage[page][title]==true
     end
+    -- V1.04: presentation-only regrouping. Keep registry IDs and saved
+    -- slider keys unchanged so older profiles and keybinds remain readable.
+    local autoTitles={
+        ["⛨  GUEST 1337 DEFENSE"]=true,
+        ["Auto Block Guest M1"]=true,
+        ["Auto Block All • experimental"]=true,
+        ["Proximity Guard • experimental"]=true,
+        ["Auto Block range"]=true,
+        ["Guard retry interval (seconds)"]=true,
+        ["Block Alerts"]=true,
+        ["🥊  AUTO PUNCH"]=true,
+        ["Auto Punch After Block"]=true,
+        ["Punch Aimbot"]=true,
+        ["Punch Range"]=true,
+        ["Punch Delay (x10 ms)"]=true,
+        ["Auto Punch Status"]=true,
+        ["Check Guest + Killer"]=true,
+        ["Block status"]=true,
+        ["TEST BLOCK NOW"]=true,
+        ["Auto Block Debug"]=true,
+        ["ⓘ  ATTACK COMPATIBILITY"]=true,
+        ["ⓘ  SERVER AUTHORITY"]=true
+    }
+    local function displayPage(page,title)
+        if page=="Combat" and autoTitles[title] then return "Auto" end
+        return page
+    end
     for _, def in ipairs(Bindings.controls) do
-        local tab=tabs[def.page]
+        local tab=tabs[displayPage(def.page,def.title)]
         if tab and not isSkipped(def.page,def.title) then
             local capture=def
             if capture.kind=="card" then
@@ -4567,7 +4594,7 @@ function Bindings.startRayfield(mode)
         local options={}
         for _,entry in ipairs(Bindings.order) do
             if not isSkipped(entry.category,entry.title) then
-                local name=entry.category.." / "..entry.title
+                local name=displayPage(entry.category,entry.title).." / "..entry.title
                 ids[name]=entry.id; table.insert(options,name)
             end
         end
@@ -4623,4 +4650,4 @@ end
 
 -- Launch directly, using Rayfield's native loading and default appearance.
 Bindings.launch()
-print("SigmaSaken V2 Release 1.03 | Rayfield Gen2 Default | Made by xbolitas")
+print("SigmaSaken V2 Release 1.04 | Rayfield Gen2 Default | Made by xbolitas")
