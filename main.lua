@@ -800,7 +800,7 @@ applyDeviceLayout=function(mode)
     holder.Position=UDim2.fromOffset(12,150)
     holder.Size=UDim2.new(1,-24,1,-164)
     headingSub.Text="Made by xbolitas  -  "..mode
-    build.Text="1.02"
+    build.Text="1.03"
     if navButtons.Keybinds then
         for _,button in ipairs(navButtons.Keybinds) do button.Visible=pc end
     end
@@ -2634,7 +2634,7 @@ local function resetEverything()
 end
 
 -- HOME
-card(home, "Overview", "Version 1.02 | Made by xbolitas.")
+card(home, "Overview", "Version 1.03 | Made by xbolitas.")
 card(home,"QUICK NAVIGATION","Search across all sections, use Next to jump to matching tabs, and Pin to keep your favorite tabs at the top.")
 card(home, "◉  PLAYER TOOLS", "Simple Player page for sprint and stamina; extras in Player Extras.")
 card(home, "◇  VISUAL TOOLS", "Player highlights, names, health, team colors and range filters.")
@@ -2646,7 +2646,7 @@ addAction(home, "Show controls", "Test the animated notification", function()
     notify("SigmaSaken V2 is ready")
 end)
 addAction(home, "Reset all local effects", "Restore the movement, camera and world", resetEverything)
-card(home, "COMPATIBILITY CHECK", "December 4 update reviewed externally. Diagnostics check current client objects only; live ability compatibility is unverified.")
+card(home, "COMPATIBILITY CHECK", "December 11, 2026 game publication confirmed via Roblox API. Detailed patch notes unavailable. Live compatibility is unverified.")
 addAction(home, "Compatibility report", "Check character readiness and client build; see console for details", function()
     local c = player.Character
     local h = c and c:FindFirstChildOfClass("Humanoid")
@@ -2665,7 +2665,7 @@ addAction(home, "Compatibility report", "Check character readiness and client bu
     local network=modules and modules:FindFirstChild("Network")
     local remote=network and network:FindFirstChild("RemoteEvent")
     report=report.." | Existing ability remote: "..tostring(remote~=nil and remote:IsA("RemoteEvent"))
-    print("[SigmaSaken V2 1.02] "..report)
+    print("[SigmaSaken V2 1.03] "..report)
     print("[SigmaSaken V2] Object checks only; ability responses and server compatibility are untested.")
     notify(settings.characterReady() and "Character ready - see console" or "Character not ready - see console")
 end)
@@ -3132,8 +3132,8 @@ do
             if data.theme then applyTheme(data.theme) end
             if Bindings.importKeys and type(data.keys)=="table" then Bindings.importKeys(data.keys) end
             if Bindings.applyExtend and type(data.extend)=="table" then
-                for _,key in ipairs({"color","size","roundness","opacity","border","position","theme","locale"}) do
-                    if data.extend[key]~=nil and not (silent and key=="theme" and settings.RayfieldWindow) then
+                for _,key in ipairs({"color","size","roundness","opacity","border","position","theme","locale","uiStyle"}) do
+                    if data.extend[key]~=nil then
                         pcall(Bindings.applyExtend,key,data.extend[key])
                     end
                 end
@@ -3789,8 +3789,11 @@ function Bindings.applyExtend(key, value)
         refs.floatRing.Thickness = value
         refs.pulseStroke.Thickness = value
     elseif key == "theme" then
-        if not window then return end
-        window:ChangeTheme(value)
+        if not window or type(value)~="string" then return end
+        if Bindings.setUITheme then Bindings.setUITheme(value) else window:ChangeTheme(value) end
+    elseif key == "uiStyle" then
+        if Bindings.applyUIStyle then Bindings.applyUIStyle(value) end
+        return
     elseif key == "locale" then
         if not window then return end
         window:SetLocale(value)
@@ -4285,6 +4288,181 @@ function Bindings.addPerformance(tab,window)
     end})
 end
 
+-- V1.03: native Rayfield theme customization, with JSON-safe profile values.
+function Bindings.addCustomizeUI(tab,window)
+    local base=table.clone(window.theme)
+    local state={}
+    local controls={}
+    local syncing=false
+    local ready=false
+    local ticket=0
+    local function rgb(c)
+        return {math.round(c.R*255),math.round(c.G*255),math.round(c.B*255)}
+    end
+    local function color(value)
+        if type(value)~="table" or #value~=3 then return nil end
+        for i=1,3 do
+            if type(value[i])~="number" or value[i]~=value[i] then return nil end
+        end
+        return Color3.fromRGB(math.clamp(value[1],0,255),math.clamp(value[2],0,255),math.clamp(value[3],0,255))
+    end
+    local function first(value)
+        if typeof(value)=="ColorSequence" then return value.Keypoints[1].Value end
+        if typeof(value)=="Color3" then return value end
+        return Color3.fromRGB(25,25,25)
+    end
+    local function clean(value)
+        local result={}
+        if type(value)~="table" then return result end
+        for _,key in ipairs({"background","elements","accent","text"}) do
+            local c=color(value[key])
+            if c then result[key]=rgb(c) end
+        end
+        if type(value.radius)=="number" and value.radius==value.radius then
+            result.radius=math.clamp(math.round(value.radius),0,32)
+        end
+        return result
+    end
+    local function refresh()
+        syncing=true
+        local defaults={background=first(base.WindowColor),elements=first(base.ElementGradient),
+            accent=first(base.AccentColor),text=first(base.ContentColor)}
+        for key,default in pairs(defaults) do
+            if controls[key] then
+                pcall(function() controls[key]:Set(color(state[key]) or default,true) end)
+            end
+        end
+        if controls.radius then
+            pcall(function() controls.radius:Set(state.radius or 20,true) end)
+        end
+        syncing=false
+    end
+    local function apply(value,updateControls)
+        local cleanState=clean(value)
+        local theme={}
+        -- Restore overridden keys from the selected native theme when a custom field is absent.
+        for _,key in ipairs({"WindowColor","ElementGradient","ElementStrokeGradient","ElementStroke",
+            "ElementStrokeHover","TabBackground","TabStroke","AccentColor","AccentStroke",
+            "SliderProgress","ContentColor","TitlingColor","ElementTextHoverColor","TabColor",
+            "ActionColor","PlaceholderColor","CornerRoundness","ElementCornerRadius","PillCornerRadius"}) do
+            theme[key]=base[key]
+        end
+        local white=Color3.new(1,1,1)
+        local black=Color3.new(0,0,0)
+        local bg=color(cleanState.background)
+        if bg then
+            theme.WindowColor=ColorSequence.new(bg,bg:Lerp(white,.07))
+            theme.TabBackground=ColorSequence.new(bg:Lerp(white,.17),bg:Lerp(white,.1))
+            theme.TabStroke=ColorSequence.new(bg:Lerp(white,.32),bg:Lerp(white,.15))
+        end
+        local elem=color(cleanState.elements)
+        if elem then
+            theme.ElementGradient=ColorSequence.new(elem,elem:Lerp(white,.035))
+            theme.ElementStroke=elem:Lerp(white,.12)
+            theme.ElementStrokeHover=elem:Lerp(white,.24)
+            theme.ElementStrokeGradient=ColorSequence.new(elem:Lerp(white,.12),elem:Lerp(white,.22))
+        end
+        local accent=color(cleanState.accent)
+        if accent then
+            theme.AccentColor=accent
+            theme.AccentStroke=accent:Lerp(white,.22)
+            theme.SliderProgress=ColorSequence.new(accent,accent:Lerp(black,.2))
+        end
+        local content=color(cleanState.text)
+        if content then
+            theme.ContentColor=content
+            theme.TitlingColor=content
+            theme.TabColor=content
+            theme.ActionColor=content
+            theme.ElementTextHoverColor=content
+            theme.PlaceholderColor=content:Lerp(Color3.fromRGB(128,128,128),.3)
+        end
+        if cleanState.radius~=nil then
+            local radius=cleanState.radius
+            theme.CornerRoundness=UDim.new(0,radius)
+            theme.ElementCornerRadius=UDim.new(0,math.round(radius*.6))
+            theme.PillCornerRadius=radius==0 and UDim.new(0,0) or UDim.new(0,radius)
+        end
+        local ok,err=pcall(function() window:ChangeTheme(theme) end)
+        if not ok then
+            warn("SigmaSaken Customize UI: "..tostring(err))
+            if updateControls then refresh() end
+            return false
+        end
+        state=cleanState
+        settings.ExtendState.uiStyle=clean(state)
+        if updateControls then refresh() end
+        return true
+    end
+    local function cancelPending()
+        ticket=ticket+1
+    end
+    local function commit(value)
+        cancelPending()
+        if apply(value,true) and Bindings.autoSave then Bindings.autoSave() end
+    end
+    local pending=nil
+    local function queue(key,value)
+        if not ready or syncing then return end
+        local nextState=table.clone(pending or state)
+        nextState[key]=value
+        pending=nextState
+        cancelPending()
+        local token=ticket
+        task.delay(.12,function()
+            if token~=ticket or not mainGui.Parent or window.unloaded then return end
+            local selected=pending
+            pending=nil
+            if selected and apply(selected,false) and Bindings.autoSave then Bindings.autoSave() end
+        end)
+    end
+    Bindings.applyUIStyle=function(value)
+        cancelPending()
+        pending=nil
+        return apply(value,true)
+    end
+    Bindings.setUITheme=function(name)
+        cancelPending()
+        pending=nil
+        window:ChangeTheme(name)
+        base=table.clone(window.theme)
+        state={}
+        settings.ExtendState.uiStyle={}
+        refresh()
+    end
+    tab:CreateText({name="Customize UI",text="Native Rayfield colors and corner shapes. Rounded by default. Save a Config profile to retain your style."})
+    tab:CreateSection({name="Colors"})
+    for _,item in ipairs({
+        {"Background Color","background",first(base.WindowColor)},
+        {"Button / Element Color","elements",first(base.ElementGradient)},
+        {"Accent Color","accent",first(base.AccentColor)},
+        {"Text Color","text",first(base.ContentColor)}
+    }) do
+        local key=item[2]
+        controls[key]=tab:CreateColorPicker({name=item[1],color=item[3],forgetState=true,
+            callback=function(v)
+                if typeof(v)=="Color3" then queue(key,rgb(v)) end
+            end})
+    end
+    tab:CreateSection({name="Corner Style"})
+    tab:CreateButton({name="Rounded Corners / Default",callback=function()
+        local value=table.clone(pending or state);pending=nil;value.radius=20;commit(value)
+    end})
+    tab:CreateButton({name="Square Corners",callback=function()
+        local value=table.clone(pending or state);pending=nil;value.radius=0;commit(value)
+    end})
+    controls.radius=tab:CreateSlider({name="Corner Radius",range={0,32},increment=1,value=20,forgetState=true,
+        callback=function(v) if type(v)=="number" then queue("radius",v) end end})
+    tab:CreateSection({name="Reset"})
+    tab:CreateButton({name="Reset UI to Rayfield Default",callback=function()
+        cancelPending();pending=nil
+        Bindings.applyExtend("theme","default")
+        if Bindings.autoSave then Bindings.autoSave() end
+    end})
+    ready=true
+    settings.ExtendState.uiStyle={}
+end
+
 -- Rayfield renders the existing registered settings; keep the native UI hidden as a fallback.
 function Bindings.startRayfield(mode)
     local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
@@ -4302,6 +4480,7 @@ function Bindings.startRayfield(mode)
     local extension=window:CreateTab({name="Script Extend"})
     local funTab=window:CreateTab({name="Fun"})
     local performanceTab=window:CreateTab({name="Performance"})
+    local customizeTab=window:CreateTab({name="Customize UI"})
     local cfg=tabs.Config
     cfg:CreateSection({name="Profiles"})
     cfg:CreateInput({name="Config Name", value=Bindings.profileInput.Text,
@@ -4402,10 +4581,15 @@ function Bindings.startRayfield(mode)
             end})
         keys:CreateButton({name="Clear selected key",callback=function() if selected then Bindings.bindKey(selected,nil) end end})
     end
-    cfg:CreateDropdown({name="Rayfield Theme",options={"Default","Amethyst","Cobalt","Ember","Frost","Rose"},forgetState=true,
+    Bindings.addCustomizeUI(customizeTab,window)
+    customizeTab:CreateSection({name="Native Themes"})
+    customizeTab:CreateDropdown({name="Rayfield Theme",options={"Default","Amethyst","Cobalt","Ember","Frost","Rose"},forgetState=true,
         callback=function(v)
             local theme=type(v)=="table" and v[1] or v
-            if type(theme)=="string" then pcall(function() window:ChangeTheme(string.lower(theme)) end) end
+            if type(theme)=="string" then
+                local ok=pcall(Bindings.applyExtend,"theme",string.lower(theme))
+                if ok and Bindings.autoSave then Bindings.autoSave() end
+            end
         end})
     cfg:CreateButton({name="Hide to optional Sigma launcher",callback=hideMenu})
     Bindings.addScriptExtend(extension,window,mode)
@@ -4439,4 +4623,4 @@ end
 
 -- Launch directly, using Rayfield's native loading and default appearance.
 Bindings.launch()
-print("SigmaSaken V2 Release 1.02 | Rayfield Gen2 Default | Made by xbolitas")
+print("SigmaSaken V2 Release 1.03 | Rayfield Gen2 Default | Made by xbolitas")
