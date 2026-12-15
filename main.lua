@@ -103,16 +103,6 @@ local settings = {
     KillerLabel = false,
     KillerRadius = 7,
     KillerMarkerOpacity = 78,
-    GuestAutoBlock = false,
-    GuestBlockRange = 13,
-    GuestBlockCooldown = 3, -- anti-spam interval; game still controls actual ability cooldown
-    GuestBlockAlerts = false,
-    GuestBlockAll = false,
-    GuestProximityGuard = false,
-    GuestAutoPunch = false,
-    GuestPunchAim = true,
-    GuestPunchRange = 13,
-    GuestPunchDelay = 6, -- hundredths of a second; 6 = 60ms
     FakeLag = false,
     FakeLagStutter = true,
     FakeLagAnimSpeed = 16,
@@ -800,7 +790,7 @@ applyDeviceLayout=function(mode)
     holder.Position=UDim2.fromOffset(12,150)
     holder.Size=UDim2.new(1,-24,1,-164)
     headingSub.Text="Made by xbolitas  -  "..mode
-    build.Text="1.04"
+    build.Text="1.05"
     if navButtons.Keybinds then
         for _,button in ipairs(navButtons.Keybinds) do button.Visible=pc end
     end
@@ -1858,70 +1848,14 @@ extraCleanup = function()
 end
 
 -- ===========================================================================
--- RELEASE 5.0: KILLER MARKERS + ATTACK DETECTION
--- Default remains an M1 whitelist. Experimental "All attacks" recognizes
--- additional published IDs and attack-like animation names, and an optional
--- proximity guard can attempt defense against unknown attacks.
--- This CANNOT make Guest immune, ignore ability rules or bypass cooldowns.
+-- Killer markers only. Automatic block and punch removed in V1.05.
 -- ===========================================================================
 local Combat = {}
 do
 local killerRecords = {}
 local killerPollTimer = 0
-local blockAttemptAt = -1e9
-local blockReport = "Waiting for a detected attack"
-local lastAttackReport = "No killer attack observed"
-local blockRequests = 0
-local seenAttacks = 0
-local lastBlockMethod = "None"
-
--- Strict ID whitelist: Slasher / c00lkidd / 1x1x1x1 BASE M1 only.
--- Not used: generic 'Attack' or 'Slash' names, as they can match abilities.
-local basicM1Animations = {
-    ["126830014841198"] = "Slasher M1",
-    ["18885909645"] = "c00lkidd M1",
-    ["83829782357897"] = "1x1x1x1 M1",
-    ["105458270463374"] = "John Doe Slash",
-    ["94162446513587"] = "John Doe !Joner Slash",
-    ["73656797029876"] = "Noli Ssampong M4 Slash"
-}
--- Community-listed ability IDs; not independently verified for current skins.
-local extraAttackAnimations = {
-    ["126355327951215"] = "Slasher Behead",
-    ["121086746534252"] = "Slasher Gashing Wound",
-    ["98456918873918"] = "c00lkidd Walkspeed Override",
-    ["127172483138092"] = "John Doe Corrupt Energy"
-}
-local attackWords = {
-    "attack", "slash", "punch", "strike", "stab", "swing", "bite", "claw",
-    "behead", "wound", "rush", "dash", "pierce", "lunge", "smash",
-    "kick", "hit", "corrupt", "energy", "skill", "ability", "override",
-    "execute", "grasp", "charge", "dive", "projectile"
-}
-local movementWords = {
-    "idle", "walk", "running", "sprinting", "jump", "fall", "land",
-    "climb", "swim", "emote", "dance", "stun", "death", "spawn",
-    "breath", "victory", "pose", "spectate"
-}
-
 local function normalizedName(value)
     return tostring(value or ""):lower():gsub("[^a-z0-9]", "")
-end
-
-local function playingGuest1337()
-    local c = player.Character
-    if not c or not c.Parent then return false end
-    if normalizedName(c.Name):find("guest1337", 1, true) then return true end
-    for _, object in ipairs({c, player}) do
-        for _, attr in ipairs({"Character", "CharacterName", "SurvivorName", "Survivor", "Class"}) do
-            local value = object:GetAttribute(attr)
-            if type(value) == "string" and
-                normalizedName(value):find("guest1337", 1, true) then
-                return true
-            end
-        end
-    end
-    return false
 end
 
 -- Forsaken commonly uses workspace.Players.Killers for the active round.
@@ -1957,8 +1891,7 @@ end
 local function destroyKillerRecord(model)
     local record = killerRecords[model]
     if not record then return end
-    if record.attackConnection then record.attackConnection:Disconnect() end
-    for _, obj in ipairs({record.aura, record.range, record.label}) do
+    for _, obj in pairs({record.aura, record.range, record.label}) do
         if obj then obj:Destroy() end
     end
     killerRecords[model] = nil
@@ -1968,434 +1901,9 @@ local function clearAllKillerRecords()
     for model in pairs(killerRecords) do destroyKillerRecord(model) end
 end
 
-local function getVisibleBlockButton()
-    -- Search only normal game UI; never accidentally click our own UI.
-    for _, obj in ipairs(playerGui:GetDescendants()) do
-        if obj:IsA("GuiButton") and obj.Visible
-            and obj.AbsoluteSize.X > 5 and obj.AbsoluteSize.Y > 5
-            and not obj:IsDescendantOf(mainGui)
-            and not obj:IsDescendantOf(launcherGui) then
-            local name = normalizedName(obj.Name)
-            local caption = obj:IsA("TextButton") and normalizedName(obj.Text) or ""
-            if name == "block" or name == "blockbutton" or caption == "block" then
-                return obj
-            end
-            for _, child in ipairs(obj:GetChildren()) do
-                if child:IsA("TextLabel") and normalizedName(child.Text) == "block" then
-                    return obj
-                end
-            end
-        end
-    end
-    return nil
-end
-
--- Network ability path observed in public Forsaken client scripts.
--- Important: FireServer only confirms a request was sent; the server may
--- ignore it (cooldown, wrong character, no active round, changed API).
-local function abilityRemote()
-    local modules = game:GetService("ReplicatedStorage"):FindFirstChild("Modules")
-    local network = modules and modules:FindFirstChild("Network")
-    local remote = network and network:FindFirstChild("RemoteEvent")
-    return remote and remote:IsA("RemoteEvent") and remote or nil
-end
-
-local function requestAbility(ability)
-    local remote = abilityRemote()
-    if not remote then return false, "Ability RemoteEvent not found" end
-    local ok, err = pcall(function()
-        remote:FireServer("UseActorAbility", ability)
-    end)
-    if ok then return true, "network request: "..ability end
-    return false, "RemoteEvent failed: "..tostring(err)
-end
-
-local function trySendBlock()
-    -- First prefer the same network ability request used by Forsaken's
-    -- client API. This DOES NOT synthesize screen touches or freeze a joystick.
-    local sent, method = requestAbility("Block")
-    if sent then return true, method end
-
-    -- An executor may also be able to fire the visible game's Block button.
-    local button = getVisibleBlockButton()
-    if button and type(firesignal) == "function" then
-        local ok = pcall(function() firesignal(button.Activated) end)
-        if ok then return true, "Block UI signal" end
-    end
-    if UIS.TouchEnabled and not UIS.KeyboardEnabled then
-        return false, method .. "; safe mobile fallback unavailable"
-    end
-    local okService,vim=pcall(function()
-        return game:GetService("VirtualInputManager")
-    end)
-    if okService and vim then
-        local ok=pcall(function()
-            vim:SendKeyEvent(true,Enum.KeyCode.Q,false,game)
-            vim:SendKeyEvent(false,Enum.KeyCode.Q,false,game)
-        end)
-        if ok then return true, "Q key event" end
-    end
-    if type(keypress)=="function" and type(keyrelease)=="function" then
-        local ok=pcall(function() keypress(0x51); keyrelease(0x51) end)
-        if ok then return true, "Q executor key" end
-    end
-    return false, method .. "; no supported input fallback"
-end
-
-local function initializeAutoPunch()
--- RELEASE 11: Auto Punch is deliberately gated on an observable successful
--- block cue. A block *attempt* alone is never treated as success.
--- The action uses the real Punch UI (or desktop R key) and never simulates
--- screen touches, which can steal the iPad movement joystick.
-local punchReport = "Waiting for a successful block"
-local lastPunchAt = -1e6
-local punchCueAt = -1e6
-local watchedChar = nil
-local aimTarget = nil
-local aimUntil = 0
-local savedAutoRotate = nil
-local lastUIPoll = 0
-local previousParryCue = false
-local attachedSounds = setmetatable({}, {__mode="k"})
-
-local function findPunchButton()
-    for _, obj in ipairs(playerGui:GetDescendants()) do
-        if obj:IsA("GuiButton") and obj.Visible and
-            obj.AbsoluteSize.X > 5 and obj.AbsoluteSize.Y > 5 and
-            not obj:IsDescendantOf(mainGui) and
-            not obj:IsDescendantOf(launcherGui) then
-            local n = normalizedName(obj.Name)
-            local t = obj:IsA("TextButton") and normalizedName(obj.Text) or ""
-            if n == "punch" or n == "punchbutton" or
-                n == "parrypunch" or t == "punch" or t == "parry" then
-                return obj
-            end
-            for _, desc in ipairs(obj:GetDescendants()) do
-                if desc:IsA("TextLabel") then
-                    local v = normalizedName(desc.Text)
-                    if v == "punch" or v == "parry" or v == "parrypunch" then
-                        return obj
-                    end
-                end
-            end
-        end
-    end
-    return nil
-end
-
-local function closestPunchTarget()
-    local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-    if not myRoot then return nil end
-    local bestModel, bestDistance = nil, settings.GuestPunchRange
-    for _, killer in ipairs(findActiveKillers()) do
-        local targetRoot = killer:FindFirstChild("HumanoidRootPart") or killer.PrimaryPart
-        local human = killer:FindFirstChildOfClass("Humanoid")
-        if targetRoot and (not human or human.Health > 0) then
-            local delta = targetRoot.Position - myRoot.Position
-            local flat = Vector3.new(delta.X,0,delta.Z)
-            if flat.Magnitude > 0.01 and flat.Magnitude <= bestDistance then
-                bestDistance = flat.Magnitude
-                bestModel = killer
-            end
-        end
-    end
-    return bestModel
-end
-
-local function stopPunchAim()
-    aimUntil = 0
-    aimTarget = nil
-    if savedAutoRotate ~= nil then
-        local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-        if h then pcall(function() h.AutoRotate = savedAutoRotate end) end
-        savedAutoRotate = nil
-    end
-end
-
-local function startPunchAim(target)
-    if not settings.GuestPunchAim then return end
-    local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-    if not h then return end
-    stopPunchAim()
-    savedAutoRotate = h.AutoRotate
-    h.AutoRotate = false
-    aimTarget = target
-    aimUntil = os.clock() + 0.34 -- short: avoid breaking joystick movement
-    -- Face the killer BEFORE Punch input, not just on the next Heartbeat.
-    local me = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-    local targetPart = target and (target:FindFirstChild("HumanoidRootPart") or target.PrimaryPart)
-    if me and targetPart then
-        local delta = targetPart.Position - me.Position
-        local flat = Vector3.new(delta.X,0,delta.Z)
-        if flat.Magnitude > .02 then
-            me.CFrame = CFrame.lookAt(me.Position,me.Position+flat)
-        end
-    end
-end
-
-local function sendPunchInput()
-    local sent, method = requestAbility("Punch")
-    if sent then return true, method end
-    local button = findPunchButton()
-    if button and type(firesignal) == "function" then
-        local ok = pcall(function() firesignal(button.Activated) end)
-        if ok then return true, "Punch button signal" end
-    end
-    if UIS.TouchEnabled and not UIS.KeyboardEnabled then
-        return false, "No supported mobile Punch signal found"
-    end
-    local okService, vim = pcall(function() return game:GetService("VirtualInputManager") end)
-    if okService and vim then
-        local ok = pcall(function()
-            vim:SendKeyEvent(true,Enum.KeyCode.R,false,game)
-            vim:SendKeyEvent(false,Enum.KeyCode.R,false,game)
-        end)
-        if ok then return true, "R key" end
-    end
-    if type(keypress) == "function" and type(keyrelease) == "function" then
-        local ok = pcall(function() keypress(0x52); keyrelease(0x52) end)
-        if ok then return true,"R executor key" end
-    end
-    return false,"No supported Punch input found"
-end
-
-local function onSuccessfulBlock(source)
-    if not settings.GuestAutoPunch or not playingGuest1337() then return end
-    local now = os.clock()
-    if now - punchCueAt < 0.5 or now - lastPunchAt < 1 then return end
-    punchCueAt = now
-    punchReport = "Successful block cue: " .. source
-    task.delay(settings.GuestPunchDelay / 100, function()
-        if not settings.GuestAutoPunch or not playingGuest1337() then return end
-        -- The parry window is short; do not punch if a delayed callback is stale.
-        if os.clock() - now > 0.75 then return end
-        local killer = closestPunchTarget()
-        if not killer then
-            punchReport = "Block detected; no killer within punch range"
-            return
-        end
-        lastPunchAt = os.clock()
-        startPunchAim(killer)
-        local ok, method = sendPunchInput()
-        punchReport = (ok and "Punch input sent via " or "Punch unavailable: ") .. method
-        if settings.GuestBlockAlerts then notify("Auto Punch: "..punchReport) end
-    end)
-end
-
-local function isSuccessSound(obj)
-    if not obj:IsA("Sound") then return false end
-    local n = normalizedName(obj.Name)
-    return n:find("blocksuccess",1,true) ~= nil or
-        n:find("successfulblock",1,true) ~= nil or
-        n:find("parryready",1,true) ~= nil or
-        n:find("blockhit",1,true) ~= nil
-end
-
-local function observeSuccessSound(sound)
-    if not isSuccessSound(sound) or attachedSounds[sound] then return end
-    attachedSounds[sound] = true
-    connect(sound.Played, function()
-        if player.Character == watchedChar then
-            onSuccessfulBlock("sound "..sound.Name)
-        end
-    end)
-end
-
-local watchAttributes = {"BlockSuccess","SuccessfulBlock","ParryReady","CanParry","ParryPunch"}
-local function installPunchDetection(c)
-    watchedChar = c
-    previousParryCue = false
-    if not c then return end
-    for _, obj in ipairs(c:GetDescendants()) do
-        observeSuccessSound(obj)
-    end
-    connect(c.DescendantAdded, function(obj)
-        if player.Character == c then observeSuccessSound(obj) end
-    end)
-    local seenValues = {}
-    for _, attr in ipairs(watchAttributes) do
-        seenValues[attr] = c:GetAttribute(attr)
-        connect(c:GetAttributeChangedSignal(attr),function()
-            if player.Character ~= c then return end
-            local value = c:GetAttribute(attr)
-            local before = seenValues[attr]
-            seenValues[attr] = value
-            if (value == true and before ~= true) or
-                (type(value)=="number" and type(before)=="number" and value>before) then
-                onSuccessfulBlock("attribute "..attr)
-            end
-        end)
-    end
-end
-
-connect(player.CharacterAdded, installPunchDetection)
-if player.Character then installPunchDetection(player.Character) end
-
--- Polling checks only visible UI 'PARRY' change; never assumes an attack
--- succeeded simply because we sent the Block key.
-connect(RunService.Heartbeat,function(dt)
-    if not settings.GuestAutoPunch then
-        if aimUntil > 0 then stopPunchAim() end
-        previousParryCue = false
-        return
-    end
-    if aimUntil > 0 then
-        local me = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-        local target = aimTarget and (aimTarget:FindFirstChild("HumanoidRootPart") or aimTarget.PrimaryPart)
-        if me and target and os.clock() < aimUntil then
-            local delta = target.Position - me.Position
-            local flat = Vector3.new(delta.X,0,delta.Z)
-            if flat.Magnitude > .02 then
-                me.CFrame = CFrame.lookAt(me.Position, me.Position + flat)
-            end
-        else
-            stopPunchAim()
-        end
-    end
-    if not playingGuest1337() then return end
-    if os.clock() - lastUIPoll < 0.1 then return end
-    lastUIPoll = os.clock()
-    local button = findPunchButton()
-    local parry = false
-    if button then
-        local n = normalizedName(button.Name)
-        local t = button:IsA("TextButton") and normalizedName(button.Text) or ""
-        parry = n:find("parry",1,true) ~= nil or t:find("parry",1,true) ~= nil
-        if not parry then
-            for _, desc in ipairs(button:GetDescendants()) do
-                if desc:IsA("TextLabel") and normalizedName(desc.Text):find("parry",1,true) then
-                    parry = true
-                    break
-                end
-            end
-        end
-    end
-    if parry and not previousParryCue then onSuccessfulBlock("Parry UI") end
-    previousParryCue = parry
-end)
-
-Combat.getPunchReport = function() return punchReport end
-Combat.resetPunch = function()
-    stopPunchAim()
-    punchReport = "Reset"
-end
-end -- initializeAutoPunch
-initializeAutoPunch()
-
-local function attackFromTrack(track)
-    if not track or not track.Animation then return nil, nil end
-    local anim = track.Animation
-    local id = tostring(anim.AnimationId or ""):match("(%d+)")
-    if id and basicM1Animations[id] then
-        return basicM1Animations[id], "M1"
-    end
-    if id and extraAttackAnimations[id] then
-        return extraAttackAnimations[id], "Ability"
-    end
-    local rawName = tostring(anim.Name or "") .. " " .. tostring(track.Name or "")
-    local key = rawName:lower():gsub("[^%a]", "")
-    for _, word in ipairs(movementWords) do
-        if key:find(word, 1, true) then return nil, nil end
-    end
-    for _, word in ipairs(attackWords) do
-        if key:find(word, 1, true) then
-            return "Animation " .. tostring(anim.Name), "UnknownAttack"
-        end
-    end
-    -- Broad mode only: many killer attack animations have generic names.
-    -- An Action-priority track can be a combat animation, but it can also
-    -- be an emote or unrelated ability. Server cooldown always applies.
-    if settings.GuestBlockAll then
-        local priority = track.Priority
-        if priority == Enum.AnimationPriority.Action
-            or priority == Enum.AnimationPriority.Action2
-            or priority == Enum.AnimationPriority.Action3
-            or priority == Enum.AnimationPriority.Action4 then
-            return "Unclassified action animation " .. tostring(id or "?"), "UncertainAction"
-        end
-    end
-    return nil, nil
-end
-
-local function attemptBlock(model, attackLabel)
-    -- Forsaken can rename the character model and skins independently of
-    -- the selected survivor. Do not silently disable the input merely because
-    -- the optional character-name heuristic failed. The game server validates.
-    local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-    local killerRoot = model and model:FindFirstChild("HumanoidRootPart")
-    local killerHum = model and model:FindFirstChildOfClass("Humanoid")
-    if not myRoot or not killerRoot or (killerHum and killerHum.Health <= 0) then
-        return false
-    end
-    local distance = (myRoot.Position - killerRoot.Position).Magnitude
-    if distance > settings.GuestBlockRange then
-        blockReport = "Attack seen but out of range: "..math.floor(distance).." studs"
-        return false
-    end
-    local now = os.clock()
-    if now - blockAttemptAt < settings.GuestBlockCooldown then
-        blockReport = "Attack seen; retry delay " .. string.format("%.1fs", settings.GuestBlockCooldown - (now - blockAttemptAt))
-        return false
-    end
-    blockAttemptAt = now
-    local ok, method = trySendBlock()
-    blockRequests = blockRequests + (ok and 1 or 0)
-    lastBlockMethod = method
-    blockReport = attackLabel .. " | " .. (ok and "request sent (not verified)" or "request failed") .. " | " .. method
-    if settings.GuestBlockAlerts then
-        notify(ok and ("Guard attempted: " .. attackLabel .. " via " .. method)
-            or ("Guard failed: " .. method))
-    end
-    return ok
-end
-
-local function reactToAttack(model, track)
-    if not (settings.GuestAutoBlock or settings.GuestBlockAll) then return end
-    local attack, kind = attackFromTrack(track)
-    local animation = track and track.Animation
-    local animationId = animation and tostring(animation.AnimationId):match("%d+") or "unknown"
-    seenAttacks = seenAttacks + 1
-    lastAttackReport = tostring(model and model.Name or "Killer") .. " animation " .. tostring(animationId)
-    if not attack then
-        blockReport = "Observed " .. lastAttackReport .. "; not identified as an attack"
-        return
-    end
-    lastAttackReport = attack .. " [" .. tostring(kind) .. "]"
-    if settings.GuestAutoBlock and kind == "M1" then
-        attemptBlock(model, attack)
-    elseif settings.GuestBlockAll then
-        attemptBlock(model, attack .. " [" .. kind .. "]")
-    end
-end
-
-local function updateProximityGuard()
-    if not settings.GuestProximityGuard then return end
-    local mine = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-    if not mine then return end
-    for _, model in ipairs(findActiveKillers()) do
-        local root = model:FindFirstChild("HumanoidRootPart")
-        local hum = model:FindFirstChildOfClass("Humanoid")
-        if root and hum and hum.Health > 0 then
-            local offset = mine.Position - root.Position
-            local distance = offset.Magnitude
-            if distance > 0.25 and distance <= settings.GuestBlockRange then
-                local direction = offset.Unit
-                local facing = root.CFrame.LookVector:Dot(direction)
-                local speedToward = root.AssemblyLinearVelocity:Dot(direction)
-                -- Early warning attempt, not actual attack detection.
-                if facing > 0.35 and speedToward > 4 then
-                    attemptBlock(model, "Close-range approach")
-                    break
-                end
-            end
-        end
-    end
-end
-
 local function updateKillers()
     local visual = settings.KillerHitbox or settings.KillerAura or settings.KillerLabel
-    if not visual and not (settings.GuestAutoBlock or settings.GuestBlockAll
-        or settings.GuestProximityGuard) then
+    if not visual then
         if next(killerRecords) then clearAllKillerRecords() end
         return
     end
@@ -2410,50 +1918,6 @@ local function updateKillers()
             if not record then
                 record = {}
                 killerRecords[model] = record
-            end
-
-            local animator = hum:FindFirstChildOfClass("Animator")
-            if record.animator ~= animator then
-                if record.attackConnection then record.attackConnection:Disconnect() end
-                record.attackConnection = nil
-                record.animator = animator
-                if animator and (settings.GuestAutoBlock or settings.GuestBlockAll) then
-                    record.attackConnection = animator.AnimationPlayed:Connect(function(track)
-                        record.trackSeen = record.trackSeen or setmetatable({}, {__mode="k"})
-                        record.trackSeen[track] = os.clock()
-                        reactToAttack(model, track)
-                    end)
-                end
-            elseif animator and (settings.GuestAutoBlock or settings.GuestBlockAll)
-                and not record.attackConnection then
-                record.attackConnection = animator.AnimationPlayed:Connect(function(track)
-                    record.trackSeen = record.trackSeen or setmetatable({}, {__mode="k"})
-                    record.trackSeen[track] = os.clock()
-                    reactToAttack(model, track)
-                end)
-            elseif not (settings.GuestAutoBlock or settings.GuestBlockAll)
-                and record.attackConnection then
-                record.attackConnection:Disconnect()
-                record.attackConnection = nil
-            end
-
-            -- Existing playing tracks may predate AnimationPlayed attachment.
-            -- Poll current tracks too, with a short per-track deduplication.
-            if animator and (settings.GuestAutoBlock or settings.GuestBlockAll) then
-                record.trackSeen = record.trackSeen or setmetatable({}, {__mode="k"})
-                local observedAt = os.clock()
-                local okTracks, tracks = pcall(function()
-                    return animator:GetPlayingAnimationTracks()
-                end)
-                if okTracks and tracks then
-                    for _, track in ipairs(tracks) do
-                        local last = record.trackSeen[track]
-                        if not last or observedAt - last > 2 then
-                            record.trackSeen[track] = observedAt
-                            reactToAttack(model, track)
-                        end
-                    end
-                end
             end
 
             if settings.KillerAura then
@@ -2526,7 +1990,6 @@ connect(RunService.Heartbeat, function(dt)
     if killerPollTimer >= .12 then
         killerPollTimer = 0
         updateKillers()
-        updateProximityGuard()
     end
 end)
 
@@ -2534,44 +1997,21 @@ end)
 local oldExtraCleanup = extraCleanup
 extraCleanup = function()
     clearAllKillerRecords()
-    if Combat.resetPunch then Combat.resetPunch() end
     oldExtraCleanup()
 end
 
 local function resetCombat()
-    for _, key in ipairs({"KillerHitbox", "KillerAura", "KillerLabel",
-        "GuestAutoBlock", "GuestBlockAll", "GuestProximityGuard", "GuestBlockAlerts",
-        "GuestAutoPunch", "GuestPunchAim"}) do
+    for _, key in ipairs({"KillerHitbox", "KillerAura", "KillerLabel"}) do
         settings[key] = false
         if toggleRefresh[key] then toggleRefresh[key]() end
     end
     clearAllKillerRecords()
-    blockReport = "Reset"
 end
 
 Combat.updateKillers = updateKillers
 Combat.clearAllKillerRecords = clearAllKillerRecords
 Combat.findActiveKillers = findActiveKillers
-Combat.playingGuest1337 = playingGuest1337
 Combat.resetCombat = resetCombat
-Combat.getBlockReport = function() return blockReport end
-Combat.getBlockDebug = function()
-    return "Killer(s): " .. tostring(#findActiveKillers())
-        .. " | Guest name recognized: " .. tostring(playingGuest1337())
-        .. " | Network found: " .. tostring(abilityRemote() ~= nil)
-        .. " | Tracks seen: " .. tostring(seenAttacks)
-        .. " | Requests sent: " .. tostring(blockRequests)
-        .. " | Last input: " .. lastBlockMethod
-        .. " | Last track: " .. lastAttackReport
-end
-Combat.testBlockNow = function()
-    local ok, method = trySendBlock()
-    blockRequests = blockRequests + (ok and 1 or 0)
-    lastBlockMethod = method
-    blockAttemptAt = os.clock()
-    blockReport = "Manual block test: " .. (ok and "request sent; server result unknown" or "failed") .. " via " .. method
-    return blockReport
-end
 end
 
 local function resetAllExtras()
@@ -2634,11 +2074,11 @@ local function resetEverything()
 end
 
 -- HOME
-card(home, "Overview", "Version 1.04 | Made by xbolitas.")
+card(home, "Overview", "Version 1.05 | Made by xbolitas.")
 card(home,"QUICK NAVIGATION","Search across all sections, use Next to jump to matching tabs, and Pin to keep your favorite tabs at the top.")
 card(home, "◉  PLAYER TOOLS", "Simple Player page for sprint and stamina; extras in Player Extras.")
 card(home, "◇  VISUAL TOOLS", "Player highlights, names, health, team colors and range filters.")
-card(home, "⚔  KILLER COMBAT", "Killer radar is in Combat. Guest 1337 block and punch controls and diagnostics are in Auto.")
+card(home, "⚔  KILLER COMBAT", "Killer marker controls are in Combat.")
 card(home, "◈  CAMERA + WORLD", "FOV, spectating, zoom, lighting and effects.")
 card(home, "▤  HUD + AUDIO", "Live FPS, position, speed, health, player count and local audio.")
 card(home, "ⓘ  HOW IT WORKS", "Client-only controls: a game server can override movement and stamina.")
@@ -2665,7 +2105,7 @@ addAction(home, "Compatibility report", "Check character readiness and client bu
     local network=modules and modules:FindFirstChild("Network")
     local remote=network and network:FindFirstChild("RemoteEvent")
     report=report.." | Existing ability remote: "..tostring(remote~=nil and remote:IsA("RemoteEvent"))
-    print("[SigmaSaken V2 1.04] "..report)
+    print("[SigmaSaken V2 1.05] "..report)
     print("[SigmaSaken V2] Object checks only; ability responses and server compatibility are untested.")
     notify(settings.characterReady() and "Character ready - see console" or "Character not ready - see console")
 end)
@@ -2755,63 +2195,15 @@ addSlider(combatPage, "Killer marker transparency", 35, 95, 78, function(v)
     Combat.updateKillers()
 end)
 addToggle(combatPage, "Killer Warning Label", "Show KILLER and distance over the target", "KillerLabel", Combat.updateKillers)
-card(combatPage, "⛨  GUEST 1337 DEFENSE", "New Block network request for mobile. Use TEST BLOCK NOW then Auto Block Debug. Server validates cooldown.")
-addToggle(combatPage, "Auto Block Guest M1", "M1 attack detection; direct ability request on mobile", "GuestAutoBlock", function(on)
-    Combat.updateKillers()
-    notify(on and "M1 guard enabled • Guest only" or "M1 guard disabled")
-end)
-addToggle(combatPage, "Auto Block All • experimental", "Experimental attack detection; direct ability request", "GuestBlockAll", function(on)
-    Combat.updateKillers()
-    notify(on and "Broad auto guard active; no guaranteed defense" or "Broad guard disabled")
-end)
-addToggle(combatPage, "Proximity Guard • experimental", "Attempt guard when a killer approaches facing you", "GuestProximityGuard", function(on)
-    Combat.updateKillers()
-    notify(on and "Approach-based guard; false positives possible" or "Proximity guard disabled")
-end)
-addSlider(combatPage, "Auto Block range", 5, 25, 13, function(v)
-    settings.GuestBlockRange = v
-end)
-addSlider(combatPage, "Guard retry interval (seconds)", 1, 35, 3, function(v)
-    settings.GuestBlockCooldown = v
-end)
-addToggle(combatPage, "Block Alerts", "Notify when defense input is attempted", "GuestBlockAlerts")
-card(combatPage, "🥊  AUTO PUNCH", "On a confirmed successful Block cue, face the nearest killer and try Punch. Not triggered by failed blocks.")
-addToggle(combatPage, "Auto Punch After Block", "Guest 1337 only; requires a positive successful-block cue", "GuestAutoPunch", function(on)
-    if not on and Combat.resetPunch then Combat.resetPunch() end
-    notify(on and "Auto Punch watching for successful blocks" or "Auto Punch disabled")
-end)
-addToggle(combatPage, "Punch Aimbot", "Briefly face the nearest killer during the punch", "GuestPunchAim")
-addSlider(combatPage, "Punch Range", 5, 18, 13, function(v) settings.GuestPunchRange = v end)
-addSlider(combatPage, "Punch Delay (x10 ms)", 0, 30, 6, function(v) settings.GuestPunchDelay = v end)
-addAction(combatPage, "Auto Punch Status", "Show detection and input status for this session", function()
-    notify("Auto Punch: "..Combat.getPunchReport())
-end)
-addAction(combatPage, "Check Guest + Killer", "Check your current character and nearby killers", function()
-    local killers = Combat.findActiveKillers()
-    notify((Combat.playingGuest1337() and "Guest 1337 OK" or "Guest 1337 not detected") ..
-        " • " .. tostring(#killers) .. " killer(s)")
-end)
-addAction(combatPage, "Block status", "Show last attack and input attempt", function()
-    notify(Combat.getBlockReport())
-end)
-addAction(combatPage, "TEST BLOCK NOW", "While playing Guest, manually test the real Block request. May use ability cooldown.", function()
-    notify(Combat.testBlockNow())
-end)
-addAction(combatPage, "Auto Block Debug", "Show killer detection, remote status, detected animations and sent requests", function()
-    notify(Combat.getBlockDebug())
-end)
-addAction(combatPage, "Refresh Killer Markers", "Rebuild local overlays and animation listeners", function()
+addAction(combatPage, "Refresh Killer Markers", "Rebuild local overlays", function()
     Combat.clearAllKillerRecords()
     Combat.updateKillers()
     notify("Killer scan refreshed")
 end)
-addAction(combatPage, "Disable all Combat", "Remove markers and stop automatic blocking", function()
+addAction(combatPage, "Disable all Combat", "Remove killer markers", function()
     Combat.resetCombat()
     notify("Combat options disabled")
 end)
-card(combatPage, "ⓘ  ATTACK COMPATIBILITY", "Some animation IDs/skins are unknown. Generic attack names can give false positives.")
-card(combatPage, "ⓘ  SERVER AUTHORITY", "Guard cannot make Guest invulnerable; abilities may break block or only reduce damage.")
-
 -- VISUALS
 card(visuals, "◇  PLAYER OVERLAYS", "Rendered on your device; does not change other players.")
 addToggle(visuals, "Player ESP", "Highlight other player characters", "ESP", syncESP)
@@ -4475,7 +3867,7 @@ function Bindings.startRayfield(mode)
     settings.RayfieldWindow=window
     settings.SigmaEnv.SigmaSakenRayfieldV2=window
     local tabs, syncing = {}, {}
-    local names={"Home","Player","Player Extras","Combat","Auto","Visuals","Camera","World","HUD","Audio","Config"}
+    local names={"Home","Player","Player Extras","Combat","Visuals","Camera","World","HUD","Audio","Config"}
     for _, name in ipairs(names) do tabs[name]=window:CreateTab({name=name}) end
     local extension=window:CreateTab({name="Script Extend"})
     local funTab=window:CreateTab({name="Fun"})
@@ -4505,35 +3897,8 @@ function Bindings.startRayfield(mode)
     local function isSkipped(page,title)
         return skippedByPage[page] and skippedByPage[page][title]==true
     end
-    -- V1.04: presentation-only regrouping. Keep registry IDs and saved
-    -- slider keys unchanged so older profiles and keybinds remain readable.
-    local autoTitles={
-        ["⛨  GUEST 1337 DEFENSE"]=true,
-        ["Auto Block Guest M1"]=true,
-        ["Auto Block All • experimental"]=true,
-        ["Proximity Guard • experimental"]=true,
-        ["Auto Block range"]=true,
-        ["Guard retry interval (seconds)"]=true,
-        ["Block Alerts"]=true,
-        ["🥊  AUTO PUNCH"]=true,
-        ["Auto Punch After Block"]=true,
-        ["Punch Aimbot"]=true,
-        ["Punch Range"]=true,
-        ["Punch Delay (x10 ms)"]=true,
-        ["Auto Punch Status"]=true,
-        ["Check Guest + Killer"]=true,
-        ["Block status"]=true,
-        ["TEST BLOCK NOW"]=true,
-        ["Auto Block Debug"]=true,
-        ["ⓘ  ATTACK COMPATIBILITY"]=true,
-        ["ⓘ  SERVER AUTHORITY"]=true
-    }
-    local function displayPage(page,title)
-        if page=="Combat" and autoTitles[title] then return "Auto" end
-        return page
-    end
     for _, def in ipairs(Bindings.controls) do
-        local tab=tabs[displayPage(def.page,def.title)]
+        local tab=tabs[def.page]
         if tab and not isSkipped(def.page,def.title) then
             local capture=def
             if capture.kind=="card" then
@@ -4594,7 +3959,7 @@ function Bindings.startRayfield(mode)
         local options={}
         for _,entry in ipairs(Bindings.order) do
             if not isSkipped(entry.category,entry.title) then
-                local name=displayPage(entry.category,entry.title).." / "..entry.title
+                local name=entry.category.." / "..entry.title
                 ids[name]=entry.id; table.insert(options,name)
             end
         end
@@ -4650,4 +4015,4 @@ end
 
 -- Launch directly, using Rayfield's native loading and default appearance.
 Bindings.launch()
-print("SigmaSaken V2 Release 1.04 | Rayfield Gen2 Default | Made by xbolitas")
+print("SigmaSaken V2 Release 1.05 | Rayfield Gen2 Default | Made by xbolitas")
