@@ -790,7 +790,7 @@ applyDeviceLayout=function(mode)
     holder.Position=UDim2.fromOffset(12,150)
     holder.Size=UDim2.new(1,-24,1,-164)
     headingSub.Text="Made by xbolitas  -  "..mode
-    build.Text="1.05"
+    build.Text="1.06"
     if navButtons.Keybinds then
         for _,button in ipairs(navButtons.Keybinds) do button.Visible=pc end
     end
@@ -2054,6 +2054,7 @@ local function setToggle(key, value)
     if Bindings.autoSave then Bindings.autoSave() end
 end
 local function resetEverything()
+    if settings.quickTools then settings.quickTools.stop() end
     if settings.restorePerformance then pcall(settings.restorePerformance) end
     for _, key in ipairs({
         "Sprint", "Speed", "Noclip", "JumpBoost", "InfiniteJump",
@@ -2074,7 +2075,10 @@ local function resetEverything()
 end
 
 -- HOME
-card(home, "Overview", "Version 1.05 | Made by xbolitas.")
+card(home, "Overview", "Version 1.06 | Made by xbolitas.")
+addAction(home,"Quick Tools","FPS, ping, timers, reflex test and notes",function()
+    if settings.quickTools then settings.quickTools.toggle() else Bindings.openTools("stats") end
+end)
 card(home,"QUICK NAVIGATION","Search across all sections, use Next to jump to matching tabs, and Pin to keep your favorite tabs at the top.")
 card(home, "◉  PLAYER TOOLS", "Simple Player page for sprint and stamina; extras in Player Extras.")
 card(home, "◇  VISUAL TOOLS", "Player highlights, names, health, team colors and range filters.")
@@ -2086,30 +2090,6 @@ addAction(home, "Show controls", "Test the animated notification", function()
     notify("SigmaSaken V2 is ready")
 end)
 addAction(home, "Reset all local effects", "Restore the movement, camera and world", resetEverything)
-card(home, "COMPATIBILITY CHECK", "December 11, 2026 game publication confirmed via Roblox API. Detailed patch notes unavailable. Live compatibility is unverified.")
-addAction(home, "Compatibility report", "Check character readiness and client build; see console for details", function()
-    local c = player.Character
-    local h = c and c:FindFirstChildOfClass("Humanoid")
-    local r = c and c:FindFirstChild("HumanoidRootPart")
-    local report = "Place version: "..tostring(game.PlaceVersion)
-        .." | Character: "..tostring(c ~= nil)
-        .." | Humanoid: "..tostring(h ~= nil)
-        .." | Root: "..tostring(r ~= nil)
-        .." | Alive: "..tostring(h ~= nil and h.Health > 0)
-        .." | Touch: "..tostring(UIS.TouchEnabled)
-        .." | Animator: "..tostring(h ~= nil and h:FindFirstChildOfClass("Animator") ~= nil)
-        .." | Players folder: "..tostring(workspace:FindFirstChild("Players") ~= nil)
-        .." | Camera: "..tostring(workspace.CurrentCamera ~= nil)
-    local rs=game:GetService("ReplicatedStorage")
-    local modules=rs:FindFirstChild("Modules")
-    local network=modules and modules:FindFirstChild("Network")
-    local remote=network and network:FindFirstChild("RemoteEvent")
-    report=report.." | Existing ability remote: "..tostring(remote~=nil and remote:IsA("RemoteEvent"))
-    print("[SigmaSaken V2 1.05] "..report)
-    print("[SigmaSaken V2] Object checks only; ability responses and server compatibility are untested.")
-    notify(settings.characterReady() and "Character ready - see console" or "Character not ready - see console")
-end)
-
 -- PLAYER
 card(playerPage, "◉  PLAYER", "Simple controls: sprint speed and stamina. Server restrictions may override changes.")
 addToggle(playerPage, "Player Sprint Speed", "Turn sprint speed on or off", "Sprint")
@@ -2133,7 +2113,7 @@ addToggle(pages["Player Extras"], "No Sit", "Automatically stand when seated", "
 addToggle(pages["Player Extras"], "Auto Rotate", "Turn your character towards movement", "AutoRotate", function(on)
     if getHumanoid() then humanoid.AutoRotate = on end
 end)
-addAction(pages["Player Extras"], "Stamina diagnostic", "Detailed compatibility check for current Forsaken update", function()
+addAction(pages["Player Extras"], "Stamina diagnostic", "Show the current local diagnostic", function()
     local alreadyEnabled = settings.Stamina
     if not alreadyEnabled then
         notify("Turn on Infinite Stamina first, then run diagnostic")
@@ -3058,6 +3038,8 @@ local isOpen = false
 local transition = 0
 local function showMenu()
     if isOpen then return end
+    -- Reopening the menu should not leave a full Tools panel on top of it.
+    if settings.quickTools then settings.quickTools.dismissFull() end
     isOpen = true
     transition = transition + 1
     floating.Visible = false
@@ -3658,6 +3640,9 @@ function Bindings.addPerformance(tab,window)
     end
     tab:CreateButton({name="Restore Graphics",callback=function() restore();note("Original tracked graphics restored") end})
     tab:CreateSection({name="Performance diagnostics"})
+    tab:CreateButton({name="Compare graphics (A / B)",callback=function()
+        Bindings.openTools("stats")
+    end})
     local measuring=false
     tab:CreateButton({name="Measure FPS",callback=function()
         if measuring or closed then return end
@@ -3856,6 +3841,570 @@ function Bindings.addCustomizeUI(tab,window)
 end
 
 -- Rayfield renders the existing registered settings; keep the native UI hidden as a fallback.
+-- 1.06: local utilities only. No character controls, game actions or remote calls.
+-- Keep the helpers inside one block to avoid increasing the main chunk's local count.
+do
+    local function clock(seconds, precise)
+        local n = math.max(0, math.floor(seconds * 100))
+        local s = string.format("%02d:%02d", math.floor(n / 6000), math.floor(n / 100) % 60)
+        return precise and string.format("%s.%02d", s, n % 100) or s
+    end
+    local function duration(value)
+        local a,b = value:match("^%s*(%d+):(%d%d)%s*$")
+        local n
+        if a then
+            if tonumber(b) >= 60 then return end
+            n = tonumber(a) * 60 + tonumber(b)
+        else
+            n = tonumber(value:match("^%s*(%d+)%s*$"))
+        end
+        if n and n >= 1 and n <= 3600 then return n end
+    end
+    local function elapsed(watch, now)
+        return watch.total + (watch.start and now - watch.start or 0)
+    end
+    local function sample()
+        return {time=0, frames=0, spikes=0, worst=0, slice=0, count=0, low=nil}
+    end
+    local function frame(s, dt)
+        s.time = s.time + dt
+        s.frames = s.frames + 1
+        if dt >= .1 then s.spikes = s.spikes + 1 end
+        s.worst = math.max(s.worst, dt)
+        s.slice = s.slice + dt
+        s.count = s.count + 1
+        if s.slice >= 1 then
+            local fps = s.count / s.slice
+            s.low = math.min(s.low or fps, fps)
+            s.count, s.slice = 0, 0
+        end
+    end
+    local function average(s)
+        return s.frames / math.max(s.time, .001)
+    end
+    local function newTools()
+        local http = game:GetService("HttpService")
+        local file = "SigmaSakenV2_Tools.json"
+        local saved = {note="", best=nil, es=false}
+        local function validNote(value)
+            return type(value)=="string" and #value<=1000 and utf8.len(value)~=nil
+        end
+        if type(readfile)=="function" then
+            local ok, data = pcall(function() return http:JSONDecode(readfile(file)) end)
+            if ok and type(data)=="table" then
+                if validNote(data.note) then saved.note=data.note end
+                if type(data.best)=="number" and data.best>=1 and data.best<=10000 then
+                    saved.best=math.floor(data.best)
+                end
+                saved.es=data.es==true
+            end
+        end
+        local function tr(en,es) return saved.es and es or en end
+        local function persist()
+            if type(writefile)~="function" or type(readfile)~="function" then return false end
+            local ok, verified=pcall(function()
+                local bytes=http:JSONEncode(saved)
+                writefile(file,bytes)
+                return readfile(file)==bytes
+            end)
+            return ok and verified
+        end
+        local watch={total=0, laps={}, previous=0, count=0}
+        local timers={{duration=30, remaining=30}, {duration=60, remaining=60}}
+        local reaction={state="idle", scores={}, early=0}
+        local stats, run, baseline, comparison = sample(), nil, nil, nil
+        local lag, fps, windowFrames, windowTime = nil, nil, 0, 0
+        local function getPing()
+            local ok, value=pcall(function() return player:GetNetworkPing() * 1000 end)
+            if ok and type(value)=="number" and value>=0 and value<1e6 then
+                return math.floor(value+.5)
+            end
+            return nil
+        end
+        local function metrics()
+            return string.format("%s FPS   /   %s ms",fps or "--",lag or "--")
+        end
+        local root=make("ScreenGui",playerGui,{
+            Name="SigmaSakenTools",ResetOnSpawn=false,DisplayOrder=402,
+            ScreenInsets=Enum.ScreenInsets.CoreUISafeInsets,
+            ZIndexBehavior=Enum.ZIndexBehavior.Sibling
+        })
+        local alive=true
+        connect(mainGui.Destroying,function()
+            alive=false
+            if root.Parent then root:Destroy() end
+        end)
+        connect(root.Destroying,function() alive=false end)
+        local accent=Color3.fromRGB(159,118,255)
+        local mint=Color3.fromRGB(101,228,180)
+        local orange=Color3.fromRGB(255,188,117)
+        local function place(item,x,y,w,h)
+            item.Position=UDim2.fromOffset(x,y)
+            item.Size=UDim2.fromOffset(w,h)
+            return item
+        end
+        local function box(parent,x,y,w,h,bg)
+            local item=make("Frame",parent,{BackgroundColor3=bg,BorderSizePixel=0})
+            rounded(item,12)
+            return place(item,x,y,w,h)
+        end
+        local function text(parent,x,y,w,h,size,bold,color)
+            local item=label(parent,"",size,bold,color)
+            item.TextWrapped=false
+            item.TextTruncate=Enum.TextTruncate.AtEnd
+            return place(item,x,y,w,h)
+        end
+        local function button(parent,x,y,w,h,callback)
+            local b=make("TextButton",parent,{BackgroundColor3=P.card2,BorderSizePixel=0,
+                Text="",TextColor3=P.white,TextSize=13,Font=Enum.Font.GothamBold})
+            rounded(b,9)
+            connect(b.Activated,function() if alive then callback() end end)
+            return place(b,x,y,w,h)
+        end
+        local function field(parent,x,y,w,h,multi)
+            local obj=make("TextBox",parent,{BackgroundColor3=P.card,BorderSizePixel=0,
+                Text="",TextColor3=P.white,TextSize=15,Font=Enum.Font.Gotham,
+                TextXAlignment=multi and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center,
+                TextYAlignment=multi and Enum.TextYAlignment.Top or Enum.TextYAlignment.Center,
+                ClearTextOnFocus=false,MultiLine=multi,TextWrapped=multi,ClipsDescendants=true})
+            rounded(obj,9)
+            if multi then
+                make("UIPadding",obj,{PaddingTop=UDim.new(0,10),PaddingLeft=UDim.new(0,10),
+                    PaddingRight=UDim.new(0,10),PaddingBottom=UDim.new(0,10)})
+            end
+            return place(obj,x,y,w,h)
+        end
+        local panel=box(root,0,0,344,328,P.bg)
+        panel.Name="QuickTools"
+        panel.Visible=false
+        outline(panel,accent,1,.35)
+        local scale=make("UIScale",panel,{Scale=1})
+        local header=text(panel,13,0,175,44,15,true,P.white)
+        header.Active=true
+        local mini, page, drag, anchor = false, "stats", nil, nil
+        local function position()
+            local size=root.AbsoluteSize
+            if size.X<1 or size.Y<1 then return end
+            local h=mini and 90 or 328
+            local ratio=math.min(1,(size.X-8)/344,(size.Y-8)/h)
+            scale.Scale=math.max(.1,ratio)
+            local maxX=math.max(0,size.X-344*scale.Scale-4)
+            local maxY=math.max(0,size.Y-h*scale.Scale-4)
+            local x=anchor and anchor.X or (size.X-344*scale.Scale)/2
+            local y=anchor and anchor.Y or (size.Y-h*scale.Scale)/2
+            panel.Position=UDim2.fromOffset(math.clamp(x,4,maxX),math.clamp(y,4,maxY))
+        end
+        connect(root:GetPropertyChangedSignal("AbsoluteSize"),position)
+        connect(header.InputBegan,function(input)
+            if input.UserInputType==Enum.UserInputType.Touch or input.UserInputType==Enum.UserInputType.MouseButton1 then
+                drag={pointer=input, start=input.Position, origin=panel.Position}
+            end
+        end)
+        connect(UIS.InputChanged,function(input)
+            if not alive or not drag then return end
+            if input~=drag.pointer and not (drag.pointer.UserInputType==Enum.UserInputType.MouseButton1
+                and input.UserInputType==Enum.UserInputType.MouseMovement) then return end
+            local delta=input.Position-drag.start
+            anchor=Vector2.new(drag.origin.X.Offset+delta.X,drag.origin.Y.Offset+delta.Y)
+            position()
+        end)
+        connect(UIS.InputEnded,function(input)
+            if drag and drag.pointer==input then drag=nil end
+        end)
+        local pages, tabs = {}, {}
+        local order={"stats","time","practice","notes"}
+        local names={{"Stats","Datos"},{"Timers","Reloj"},{"Reflex","Reflejos"},{"Notes","Notas"}}
+        local compact=text(panel,12,44,320,40,14,true,mint)
+        compact.TextXAlignment=Enum.TextXAlignment.Center
+        local function stopPractice()
+            if reaction.state=="wait" or reaction.state=="go" then reaction.state="idle" end
+        end
+        local redraw
+        local function show(name,small)
+            if not alive then return end
+            if name~="practice" or small then stopPractice() end
+            page,mini=name,small==true
+            panel.Visible=true
+            panel.Size=UDim2.fromOffset(344,mini and 90 or 328)
+            compact.Visible=mini
+            for k,body in pairs(pages) do
+                body.Visible=not mini and k==page
+                tabs[k].Visible=not mini
+                tabs[k].BackgroundColor3=k==page and accent or P.card2
+                tabs[k].TextColor3=k==page and P.bg or P.white
+            end
+            position()
+            redraw()
+        end
+        local editor
+        local function closePanel()
+            drag=nil
+            if editor and editor:IsFocused() then editor:ReleaseFocus() end
+            for _,t in ipairs(timers) do
+                if t.input and t.input:IsFocused() then t.input:ReleaseFocus() end
+            end
+            stopPractice()
+            panel.Visible=false
+        end
+        local lang=button(panel,194,4,42,36,function()
+            saved.es=not saved.es
+            persist()
+            redraw()
+        end)
+        local shrink=button(panel,242,4,43,36,function() show(page, not mini) end)
+        local close=button(panel,291,4,43,36,closePanel)
+        close.Text="X"
+        for i,name in ipairs(order) do
+            local k=name
+            tabs[k]=button(panel,10+(i-1)*82,47,78,38,function() show(k,false) end)
+            pages[k]=place(make("Frame",panel,{BackgroundTransparency=1,Visible=false}),10,92,324,226)
+        end
+
+        local status=pages.stats
+        local readout=text(status,2,0,320,34,21,true,mint)
+        local details=text(status,2,34,320,25,13,false,P.white)
+        local result=box(status,0,66,324,98,P.card)
+        local rowA=text(result,10,5,304,28,13,true,P.white)
+        local rowB=text(result,10,34,304,28,13,true,P.white)
+        local delta=text(result,10,65,304,27,13,true,mint)
+        local measure=button(status,0,172,203,48,function()
+            if run then run=nil else run=sample() end
+            redraw()
+        end)
+        local clearStats=button(status,210,172,114,48,function()
+            run,baseline,comparison=nil,nil,nil
+            stats=sample()
+            redraw()
+        end)
+        local function entry(tag,s)
+            if not s then return tag.."   --" end
+            return string.format("%s   %.1f FPS   /   %s %.0f   /   %d %s",tag,average(s),
+                tr("low","mín"),s.low or 0,s.spikes,tr("stalls","tirones"))
+        end
+        local function renderStats()
+            readout.Text=metrics()
+            details.Text=string.format("%s: %.0f ms    /    %s (100+ ms): %d",
+                tr("Worst frame","Pico"),stats.worst*1000,tr("Stalls","Tirones"),stats.spikes)
+            rowA.Text=entry("A",baseline)
+            rowB.Text=entry("B",comparison)
+            delta.TextColor3=mint
+            if run then
+                delta.Text=string.format("%s %s   /   %.1f s",tr("Measuring","Midiendo"),
+                    baseline and "B" or "A", math.max(0,10-run.time))
+            elseif comparison then
+                local diff=average(comparison)-average(baseline)
+                delta.Text=string.format("B - A: %+.1f FPS   /   %+.1f%%",diff,100*diff/average(baseline))
+                if diff<0 then delta.TextColor3=orange end
+            elseif baseline then
+                delta.Text=tr("Change graphics, then measure B.","Cambia los gráficos y mide B.")
+            else
+                delta.Text=tr("Compare two 10 s samples.","Compara dos pruebas de 10 s.")
+            end
+            measure.Text=run and tr("Cancel","Cancelar") or (tr("Measure ","Medir ")..(baseline and "B" or "A").."  /  10 s")
+            clearStats.Text=tr("Reset","Reiniciar")
+        end
+        local timePage=pages.time
+        local watchFace=text(timePage,2,0,120,43,21,true,mint)
+        local function toggleWatch()
+            local now=time()
+            if watch.start then
+                watch.total=elapsed(watch,now)
+                watch.start=nil
+            else watch.start=now end
+            redraw()
+        end
+        local function lap()
+            if not watch.start then return end
+            local current=elapsed(watch,time())
+            watch.count=watch.count+1
+            table.insert(watch.laps,1,clock(current-watch.previous,true))
+            if #watch.laps>5 then table.remove(watch.laps) end
+            watch.previous=current
+            redraw()
+        end
+        local watchButton=button(timePage,125,0,74,43,toggleWatch)
+        local lapButton=button(timePage,205,0,65,43,lap)
+        local resetWatch=button(timePage,276,0,48,43,function()
+            watch={total=0,laps={},previous=0,count=0}
+            redraw()
+        end)
+        local history=text(timePage,2,45,320,43,12,false,P.muted)
+        history.TextWrapped=true
+        local timerHelp=text(timePage,2,198,320,28,12,false,P.muted)
+        local function resetTimer(t)
+            t.due=nil
+            t.remaining=t.duration
+            t.input.Text=clock(t.duration)
+            t.done=false
+        end
+        local function toggleTimer(t)
+            local now=time()
+            if t.due then
+                t.remaining=math.max(0,t.due-now)
+                t.due=nil
+            else
+                local value=duration(t.input.Text)
+                if not value then
+                    t.error=true
+                    redraw()
+                    return
+                end
+                if t.done or value~=t.duration or t.remaining<=0 then
+                    t.duration=value
+                    resetTimer(t)
+                end
+                t.input.Text=clock(value)
+                t.due=now+t.remaining
+                t.done=false
+            end
+            t.error=false
+            redraw()
+        end
+        for i,t in ipairs(timers) do
+            local y=91+(i-1)*53
+            local timer=t
+            t.face=text(timePage,2,y,97,46,17,true,P.white)
+            t.input=field(timePage,100,y,80,46,false)
+            t.input.Text=clock(t.duration)
+            t.run=button(timePage,186,y,84,46,function() toggleTimer(timer) end)
+            t.reset=button(timePage,276,y,48,46,function()
+                timer.error=false
+                resetTimer(timer)
+                redraw()
+            end)
+            t.reset.Text="R"
+        end
+        resetWatch.Text="R"
+        local function remaining(t,now)
+            return math.ceil(t.due and math.max(0,t.due-now) or t.remaining)
+        end
+        local function renderTimers(now)
+            watchFace.Text=clock(elapsed(watch,now),true)
+            watchButton.Text=watch.start and tr("Pause","Pausa") or tr("Start","Iniciar")
+            lapButton.Text=tr("Lap","Vuelta")
+            lapButton.TextColor3=watch.start and P.white or P.muted
+            history.Text=watch.count>0 and ("#"..watch.count.."  "..table.concat(watch.laps,"  /  ")) or tr("Lap times (last 5)","Últimas 5 vueltas")
+            local invalid=false
+            for i,t in ipairs(timers) do
+                t.face.Text=i.."   "..clock(remaining(t,now))
+                t.face.TextColor3=t.done and orange or (t.due and mint or P.white)
+                t.input.TextEditable=not t.due
+                t.input.TextColor3=t.due and P.muted or P.white
+                t.run.Text=t.due and tr("Pause","Pausa") or tr("Start","Iniciar")
+                invalid=invalid or t.error==true
+            end
+            timerHelp.Text=invalid and tr("Use 1–3600 s or 00:01–60:00.","Usa 1–3600 s o 00:01–60:00.") or
+                tr("Enter seconds or mm:ss. R resets.","Segundos o mm:ss. R reinicia.")
+            timerHelp.TextColor3=invalid and orange or P.muted
+        end
+        local practice=pages.practice
+        local instruction=text(practice,2,0,320,28,13,false,P.white)
+        local report=text(practice,2,137,320,43,14,true,P.white)
+        local record=text(practice,2,181,320,41,13,false,P.muted)
+        local function ready()
+            reaction.state="wait"
+            reaction.due=time()+math.random(130,360)/100
+            reaction.started=nil
+        end
+        local pad=button(practice,0,32,324,101,function() end)
+        pad.TextSize=19
+        connect(pad.InputBegan,function(input)
+            if not alive or not panel.Visible or page~="practice" or mini then return end
+            if input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+            if reaction.state=="wait" then
+                reaction.early=reaction.early+1
+                reaction.state="early"
+            elseif reaction.state=="go" then
+                local ms=math.max(1,math.floor((time()-reaction.started)*1000+.5))
+                if ms>10000 then
+                    reaction.state="late"
+                else
+                    table.insert(reaction.scores,ms)
+                    reaction.state="next"
+                    if #reaction.scores==5 then
+                        local sorted=table.clone(reaction.scores)
+                        table.sort(sorted)
+                        reaction.median=sorted[3]
+                        reaction.state="done"
+                        if not saved.best or reaction.median<saved.best then
+                            saved.best=reaction.median
+                            reaction.saved=persist()
+                        end
+                    end
+                end
+            else
+                if reaction.state=="done" then reaction={scores={},early=0} end
+                ready()
+            end
+            redraw()
+        end)
+        local function renderPractice()
+            local state=reaction.state
+            instruction.Text=tr("Tap when you see GO. Five attempts.","Toca al ver YA. Cinco intentos.")
+            pad.BackgroundColor3=state=="go" and mint or (state=="early" and orange or (state=="wait" and P.card2 or accent))
+            pad.TextColor3=state=="wait" and P.white or P.bg
+            if state=="wait" then pad.Text=tr("Wait...","Espera...")
+            elseif state=="go" then pad.Text=tr("GO!","¡YA!")
+            elseif state=="early" then pad.Text=tr("Too early. Retry","Antes de tiempo. Repite")
+            elseif state=="late" then pad.Text=tr("Timed out. Retry","Tiempo agotado. Repite")
+            elseif state=="done" then pad.Text=tr("New series","Otra serie")
+            elseif state=="next" then pad.Text=tr("Next","Siguiente")
+            else pad.Text=tr("Start","Empezar") end
+            local n=#reaction.scores
+            local last=n>0 and reaction.scores[n].." ms" or "--"
+            report.Text=string.format("%d/5    %s: %s    %s: %d",n,tr("Last","Último"),last,tr("Early","Falsos"),reaction.early)
+            record.Text=string.format("%s: %s    /    %s: %s",tr("Median","Mediana"),
+                reaction.median and reaction.median.." ms" or "--",tr("Best","Récord"),
+                saved.best and saved.best.." ms" or "--")
+            if reaction.saved==false then record.Text=record.Text..tr(" (session)"," (sesión)") end
+        end
+        local notes=pages.notes
+        editor=field(notes,0,0,324,135,true)
+        editor.Text=saved.note
+        local noteStatus=text(notes,2,135,320,37,12,false,P.muted)
+        local notice=nil
+        local saveNote=button(notes,0,176,155,47,function()
+            if not validNote(editor.Text) then notice="limit"
+            else
+                saved.note=editor.Text
+                notice=persist() and "saved" or "memory"
+            end
+            redraw()
+        end)
+        local undoNote=button(notes,163,176,161,47,function()
+            editor.Text=saved.note
+            notice=nil
+            redraw()
+        end)
+        connect(editor:GetPropertyChangedSignal("Text"),function() notice=nil end)
+        local function renderNotes()
+            editor.PlaceholderText=tr("Personal notes...","Notas personales...")
+            saveNote.Text=tr("Save","Guardar")
+            undoNote.Text=tr("Undo edits","Deshacer")
+            local tooLong=not validNote(editor.Text) or notice=="limit"
+            noteStatus.TextColor3=tooLong and orange or P.muted
+            if tooLong then noteStatus.Text=tr("Maximum: 1000 bytes.","Máximo: 1000 bytes.")
+            elseif notice=="saved" then noteStatus.Text=tr("Saved on this device.","Guardado en este dispositivo.")
+            elseif notice=="memory" then noteStatus.Text=tr("Session only. Disk unavailable.","Solo esta sesión. Sin acceso al disco.")
+            elseif editor.Text~=saved.note then noteStatus.Text=tr("Unsaved changes.","Cambios sin guardar.")
+            else noteStatus.Text=tr("Local only. Never sent to chat.","Solo local. No se envía al chat.") end
+        end
+        redraw=function()
+            if not alive or not panel.Visible then return end
+            header.Text=tr("Tools","Herramientas").."  /  1.06"
+            lang.Text=saved.es and "EN" or "ES"
+            shrink.Text=mini and "+" or "-"
+            for i,k in ipairs(order) do tabs[k].Text=tr(names[i][1],names[i][2]) end
+            local now=time()
+            if mini then
+                if page=="time" then
+                    compact.Text=string.format("%s    A %s    B %s",clock(elapsed(watch,now),true),
+                        clock(remaining(timers[1],now)),clock(remaining(timers[2],now)))
+                    compact.TextColor3=(timers[1].done or timers[2].done) and orange or mint
+                else
+                    compact.Text=metrics()..(run and string.format("   /   %.1fs",math.max(0,10-run.time)) or "")
+                    compact.TextColor3=mint
+                end
+            elseif page=="stats" then renderStats()
+            elseif page=="time" then renderTimers(now)
+            elseif page=="practice" then renderPractice()
+            else renderNotes() end
+        end
+        local refresh=0
+        connect(RunService.RenderStepped,function(dt)
+            if not alive then return end
+            if not panel.Visible and not run and not timers[1].due and not timers[2].due then return end
+            local now=time()
+            for i,t in ipairs(timers) do
+                if t.due and now>=t.due then
+                    t.due=nil
+                    t.remaining=0
+                    t.done=true
+                    notify(tr("Timer ","Temporizador ")..i..tr(" finished"," terminado"))
+                end
+            end
+            if reaction.state=="wait" and now>=reaction.due then
+                reaction.state="go"
+                reaction.started=now
+                redraw()
+            elseif reaction.state=="go" and now-reaction.started>10 then
+                reaction.state="late"
+                redraw()
+            end
+            if dt<=0 then return end
+            if run or (panel.Visible and (page=="stats" or (mini and page~="time"))) then
+                frame(stats,dt)
+                windowTime=windowTime+dt
+                windowFrames=windowFrames+1
+                if windowTime>=.5 then
+                    fps=math.floor(windowFrames/windowTime+.5)
+                    windowFrames,windowTime=0,0
+                    lag=getPing()
+                end
+            end
+            if run then
+                frame(run,dt)
+                if run.time>=10 then
+                    if not baseline then baseline=run else comparison=run end
+                    run=nil
+                    notify(tr("FPS sample complete","Medición de FPS terminada"))
+                end
+            end
+            refresh=refresh+dt
+            if refresh>=.1 then
+                refresh=0
+                redraw()
+            end
+        end)
+        return {
+            open=function(name,small)
+                if not alive then return end
+                if isOpen then hideMenu() end
+                anchor=nil
+                show(name or "stats",small)
+            end,
+            toggle=function()
+                if panel.Visible then closePanel()
+                else
+                    if isOpen then hideMenu() end
+                    show(page,mini)
+                end
+            end,
+            dismissFull=function()
+                if alive and panel.Visible and not mini then closePanel() end
+            end,
+            stop=function()
+                closePanel()
+                run=nil
+                for _,t in ipairs(timers) do resetTimer(t) end
+                watch={total=0,laps={},previous=0,count=0}
+            end
+        }
+    end
+
+    function Bindings.openTools(page,small)
+        if not mainGui.Parent then return end
+        if not settings.quickTools then settings.quickTools=newTools() end
+        settings.quickTools.open(page,small)
+    end
+    function Bindings.addTools(tab)
+        tab:CreateSection({name="Live diagnostics"})
+        local function shortcut(title,page,small)
+            tab:CreateButton({name=title,callback=function() Bindings.openTools(page,small) end})
+        end
+        shortcut("FPS, ping & 10 s graphics comparison","stats")
+        shortcut("Compact FPS & ping","stats",true)
+        tab:CreateSection({name="Time & practice"})
+        shortcut("Stopwatch, laps & two timers","time")
+        shortcut("Compact clocks","time",true)
+        shortcut("Reaction test","practice")
+        shortcut("Personal notes","notes")
+        tab:CreateButton({name="Close panel & stop timers",callback=function()
+            if settings.quickTools then settings.quickTools.stop() end
+        end})
+    end
+end
+
 function Bindings.startRayfield(mode)
     local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
     assert(Rayfield, "Rayfield Gen2 did not load")
@@ -3869,6 +4418,7 @@ function Bindings.startRayfield(mode)
     local tabs, syncing = {}, {}
     local names={"Home","Player","Player Extras","Combat","Visuals","Camera","World","HUD","Audio","Config"}
     for _, name in ipairs(names) do tabs[name]=window:CreateTab({name=name}) end
+    local toolsTab=window:CreateTab({name="Tools"})
     local extension=window:CreateTab({name="Script Extend"})
     local funTab=window:CreateTab({name="Fun"})
     local performanceTab=window:CreateTab({name="Performance"})
@@ -3987,6 +4537,7 @@ function Bindings.startRayfield(mode)
     Bindings.addScriptExtend(extension,window,mode)
     Bindings.addFun(funTab)
     Bindings.addPerformance(performanceTab,window)
+    Bindings.addTools(toolsTab)
     main.Visible=false
     floating.Visible=false
     isOpen=true
@@ -4015,4 +4566,4 @@ end
 
 -- Launch directly, using Rayfield's native loading and default appearance.
 Bindings.launch()
-print("SigmaSaken V2 Release 1.05 | Rayfield Gen2 Default | Made by xbolitas")
+print("SigmaSaken V2 Release 1.06 | Rayfield Gen2 Default | Made by xbolitas")
