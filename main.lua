@@ -5,17 +5,22 @@ local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
--- Rayfield windows outlive our custom ScreenGui; unload previous run.
-if type(getgenv) == "function" and getgenv().SigmaSakenRayfieldV2 then
-    pcall(function() getgenv().SigmaSakenRayfieldV2:Unload() end)
-    getgenv().SigmaSakenRayfieldV2 = nil
-elseif _G.SigmaSakenRayfieldV2 then
-    pcall(function() _G.SigmaSakenRayfieldV2:Unload() end)
-    _G.SigmaSakenRayfieldV2 = nil
+-- Read-only compatibility with earlier local saves and open windows.
+local legacyBrand = "SigmaSaken"
+do
+    local env = (type(getgenv) == "function" and getgenv()) or _G
+    for _, key in ipairs({"VelqorinsakenRayfield", legacyBrand.."RayfieldV2"}) do
+        local previous = env[key]
+        if previous then
+            pcall(function() previous:Unload() end)
+            env[key] = nil
+        end
+    end
 end
 
--- Remove older copies when this script is executed again.
-for _, name in ipairs({"SigmaSakenV2", "SigmaSakenV2Launcher"}) do
+-- Remove old copies before starting, including the launcher.
+for _, name in ipairs({"Velqorinsaken", "VelqorinsakenLauncher",
+    legacyBrand.."V2", legacyBrand.."V2Launcher"}) do
     local old = playerGui:FindFirstChild(name)
     if old then old:Destroy() end
 end
@@ -109,7 +114,16 @@ local settings = {
 
 }
 
-settings.SigmaEnv = (type(getgenv) == "function" and getgenv()) or _G
+settings.VelqorinsakenEnv = (type(getgenv) == "function" and getgenv()) or _G
+-- Prefer the renamed files. Only fall back to old saves when unavailable.
+-- All writes use the new filenames; old files are never modified.
+function settings.readSaved(path)
+    local ok, data = pcall(readfile, path)
+    if ok and type(data) == "string" then return data end
+    local suffix = path:match("^Velqorinsaken(_.+%.json)$")
+    if not suffix then error("Unknown save file") end
+    return readfile(legacyBrand.."V2"..suffix)
+end
 settings.UIRefs = {}
 settings.SearchText = ""
 settings.PinnedPages = {}
@@ -213,12 +227,12 @@ local function pressEffect(button)
 end
 
 local mainGui = make("ScreenGui", playerGui, {
-    Name = "SigmaSakenV2", ResetOnSpawn = false,
+    Name = "Velqorinsaken", ResetOnSpawn = false,
     IgnoreGuiInset = true, DisplayOrder = 400,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 })
 local launcherGui = make("ScreenGui", playerGui, {
-    Name = "SigmaSakenV2Launcher", ResetOnSpawn = false,
+    Name = "VelqorinsakenLauncher", ResetOnSpawn = false,
     IgnoreGuiInset = true, DisplayOrder = 401,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 })
@@ -227,7 +241,7 @@ connect(mainGui.Destroying, function()
     if settings.RayfieldWindow then
         pcall(function() settings.RayfieldWindow:Unload() end)
         settings.RayfieldWindow = nil
-        settings.SigmaEnv.SigmaSakenRayfieldV2 = nil
+        settings.VelqorinsakenEnv.VelqorinsakenRayfield = nil
     end
     pcall(cleanupFeatures)
     for _,t in ipairs(settings.AmbientTweens) do t:Cancel() end
@@ -294,7 +308,7 @@ local coreGradient = make("UIGradient",floatingCore,{
     Rotation=70,Color=ColorSequence.new(
         Color3.fromRGB(68,70,76),Color3.fromRGB(24,24,28))
 })
-local floatingGlyph = label(floatingCore, "Σ", 34, true, P.white)
+local floatingGlyph = label(floatingCore, "V", 34, true, P.white)
 floatingGlyph.Size = UDim2.fromScale(1,1)
 floatingGlyph.TextXAlignment = Enum.TextXAlignment.Center
 floatingGlyph.ZIndex = 16
@@ -364,7 +378,7 @@ local sidebar = make("Frame", main, {
     BackgroundColor3 = P.side, Visible = false, BorderSizePixel=0
 })
 do
-    local brand = label(sidebar, "Σ", 36, true, P.purple)
+    local brand = label(sidebar, "V", 36, true, P.purple)
     brand.Position = UDim2.fromOffset(0,8)
     brand.Size = UDim2.new(1,0,0,54)
     brand.TextXAlignment = Enum.TextXAlignment.Center
@@ -381,7 +395,7 @@ local nav = make("ScrollingFrame", sidebar, {
 })
 make("UIListLayout", nav, {Padding=UDim.new(0,7),SortOrder=Enum.SortOrder.LayoutOrder})
 make("UIPadding", nav, {PaddingBottom=UDim.new(0,4)})
-local build = label(sidebar,"V2",10,true,P.muted)
+local build = label(sidebar,"1.06",10,true,P.muted)
 build.Position = UDim2.new(0,0,1,-26)
 build.Size = UDim2.new(1,0,0,18)
 build.TextXAlignment = Enum.TextXAlignment.Center
@@ -690,7 +704,7 @@ local function addAction(page,title,description,callback)
         end)
         if callback then
             local ok,err=pcall(callback)
-            if not ok then warn("SigmaSaken action: "..tostring(err)) end
+            if not ok then warn("Velqorinsaken action: "..tostring(err)) end
         end
         if Bindings.autoSave and not (page==config and (title=="Create Config" or title=="Select Config by Name" or title=="Load Config" or title=="Save Config" or title=="Delete Config")) then Bindings.autoSave() end
     end
@@ -971,7 +985,7 @@ startFakeLag = function()
     end
     local animationId, fallback = findRunId(character, humanoid)
     local anim = Instance.new("Animation")
-    anim.Name = "SigmaFakeLagRun"
+    anim.Name = "VelqorinsakenFakeLagRun"
     anim.AnimationId = animationId
     local ok, track = pcall(function() return animator:LoadAnimation(anim) end)
     if not ok or not track then
@@ -1302,7 +1316,7 @@ local function syncESP()
                 end
                 if settings.ESP and not record.highlight then
                     record.highlight = make("Highlight", model, {
-                        Name = "SigmaLocalHighlight",
+                        Name = "VelqorinsakenLocalHighlight",
                         Adornee = model,
                         FillColor = Color3.fromRGB(199, 110, 255),
                         OutlineColor = P.light,
@@ -1316,7 +1330,7 @@ local function syncESP()
                 end
                 if (settings.Names or settings.Distance or settings.HealthESP) and not record.billboard then
                     local billboard = make("BillboardGui", mainGui, {
-                        Name = "SigmaNameESP",
+                        Name = "VelqorinsakenNameESP",
                         Adornee = anchor,
                         Size = UDim2.fromOffset(190, 36),
                         StudsOffset = Vector3.new(0, 2.8, 0),
@@ -1447,7 +1461,7 @@ end
 -- ===========================================================================
 
 local toastFrame = make("Frame", launcherGui, {
-    Name = "SigmaToast",
+    Name = "VelqorinsakenToast",
     AnchorPoint = Vector2.new(0.5, 0),
     Position = UDim2.new(0.5, 0, 0, -80),
     Size = UDim2.fromOffset(280, 53),
@@ -1562,15 +1576,15 @@ end)
 
 -- LOCAL GRAPHICS: own postprocessing, do not edit existing effects.
 local correction = make("ColorCorrectionEffect", Lighting, {
-    Name = "SigmaV2ColorCorrection",
+    Name = "VelqorinsakenColorCorrection",
     Enabled = false
 })
 local bloom = make("BloomEffect", Lighting, {
-    Name = "SigmaV2Bloom", Enabled = false,
+    Name = "VelqorinsakenBloom", Enabled = false,
     Intensity = 1, Threshold = 1.1, Size = 24
 })
 local blur = make("BlurEffect", Lighting, {
-    Name = "SigmaV2Blur", Enabled = false,
+    Name = "VelqorinsakenBlur", Enabled = false,
     Size = 8
 })
 local clouds = workspace.Terrain:FindFirstChildOfClass("Clouds")
@@ -1586,7 +1600,7 @@ local function updateSelfHighlight()
     if not selfHighlight or selfHighlight.Parent ~= model then
         if selfHighlight then selfHighlight:Destroy() end
         selfHighlight = make("Highlight", model, {
-            Name = "SigmaLocalSelfHighlight",
+            Name = "VelqorinsakenLocalSelfHighlight",
             Adornee = model,
             FillColor = P.purple,
             OutlineColor = P.light,
@@ -1680,7 +1694,7 @@ end
 
 -- HUD: compact, draggable UI survives minimize and works independently.
 local hudBox = make("Frame", launcherGui, {
-    Name = "SigmaStatsHUD",
+    Name = "VelqorinsakenStatsHUD",
     AnchorPoint = Vector2.new(1, 0),
     Position = UDim2.new(1, -12, 0, 18),
     Size = UDim2.fromOffset(204, 165),
@@ -1690,7 +1704,7 @@ local hudBox = make("Frame", launcherGui, {
 })
 rounded(hudBox, 20)
 outline(hudBox, P.dark, 1, 0.25)
-local hudTitle = label(hudBox, "Σ  LIVE STATUS", 13, true, P.light)
+local hudTitle = label(hudBox, "V  LIVE STATUS", 13, true, P.light)
 hudTitle.Position = UDim2.fromOffset(14, 10)
 hudTitle.Size = UDim2.new(1, -25, 0, 24)
 local hudBody = label(hudBox, "", 12, false, P.white)
@@ -1700,7 +1714,7 @@ hudBody.TextYAlignment = Enum.TextYAlignment.Top
 hudBody.TextWrapped = false
 local hudScaleObj = make("UIScale", hudBox, {Scale = 1})
 local crosshair = label(launcherGui, "+", 32, true, P.light)
-crosshair.Name = "SigmaCrosshair"
+crosshair.Name = "VelqorinsakenCrosshair"
 crosshair.AnchorPoint = Vector2.new(.5,.5)
 crosshair.Position = UDim2.fromScale(.5,.5)
 crosshair.Size = UDim2.fromOffset(50,50)
@@ -1923,7 +1937,7 @@ local function updateKillers()
             if settings.KillerAura then
                 if not record.aura then
                     record.aura = make("Highlight", mainGui, {
-                        Name = "SigmaKillerAura", Adornee = model,
+                        Name = "VelqorinsakenKillerAura", Adornee = model,
                         FillColor = Color3.fromRGB(255, 52, 83),
                         OutlineColor = Color3.fromRGB(255, 204, 48),
                         FillTransparency = .67,
@@ -1939,7 +1953,7 @@ local function updateKillers()
             if settings.KillerHitbox then
                 if not record.range then
                     record.range = make("SphereHandleAdornment", mainGui, {
-                        Name = "SigmaKillerThreatRadius",
+                        Name = "VelqorinsakenKillerThreatRadius",
                         Adornee = root,
                         AlwaysOnTop = true,
                         Color3 = Color3.fromRGB(255, 100, 45),
@@ -1957,7 +1971,7 @@ local function updateKillers()
             if settings.KillerLabel then
                 if not record.label then
                     local billboard = make("BillboardGui", mainGui, {
-                        Name = "SigmaKillerTag", Adornee = root,
+                        Name = "VelqorinsakenKillerTag", Adornee = root,
                         AlwaysOnTop = true, MaxDistance = 1500,
                         Size = UDim2.fromOffset(190, 43),
                         StudsOffsetWorldSpace = Vector3.new(0, 4.0, 0)
@@ -2087,7 +2101,7 @@ card(home, "◈  CAMERA + WORLD", "FOV, spectating, zoom, lighting and effects."
 card(home, "▤  HUD + AUDIO", "Live FPS, position, speed, health, player count and local audio.")
 card(home, "ⓘ  HOW IT WORKS", "Client-only controls: a game server can override movement and stamina.")
 addAction(home, "Show controls", "Test the animated notification", function()
-    notify("SigmaSaken V2 is ready")
+    notify("Velqorinsaken is ready")
 end)
 addAction(home, "Reset all local effects", "Restore the movement, camera and world", resetEverything)
 -- PLAYER
@@ -2120,7 +2134,7 @@ addAction(pages["Player Extras"], "Stamina diagnostic", "Show the current local 
     else
         refillStamina(true)
         notify(settings.LastStaminaDetails)
-        warn("SigmaSaken stamina diagnostic: "..settings.LastStaminaDetails)
+        warn("Velqorinsaken stamina diagnostic: "..settings.LastStaminaDetails)
     end
 end)
 card(pages["Player Extras"], "⚡  FAKE LAG • RUN IN PLACE", "Run animation while staying still. This is visual only, NOT actual network lag.")
@@ -2364,7 +2378,7 @@ addAction(audioPage, "Apply sound filters now", "Refresh currently existing Soun
 end)
 
 -- CONFIG
-card(config, "⚙  STYLE & CONTROLS", "Dark panels, compact rows and movable Sigma launcher.")
+card(config, "⚙  STYLE & CONTROLS", "Dark panels, compact rows and movable Velqorinsaken launcher.")
 addToggle(config, "UI Animations", "Enable transitions and decorative motion", "Animations", settings.refreshAmbientMotion)
 addToggle(config, "Accent Glow", "Animate window border opacity", "Glow", function(enabled)
     tween(mainStroke, .25, {Transparency = enabled and .52 or 1})
@@ -2390,10 +2404,10 @@ addAction(config, "Restore default size", "Restore the selected device window si
 end)
 addAction(config, "Reset local settings", "Restore movement, visuals, HUD, audio and camera", resetEverything)
 addAction(config, "Test animation", "Show a notification to check transitions", function()
-    notify("SigmaSaken V2 • animated")
+    notify("Velqorinsaken • animated")
 end)
 
-addAction(config, "Unload SigmaSaken", "Remove the interface and restore local changes", function()
+addAction(config, "Unload Velqorinsaken", "Remove the interface and restore local changes", function()
     mainGui:Destroy()
 end)
 card(config, "ⓘ  COMPATIBILITY", "Local Roblox effects are implemented. Forsaken can override client movement and stamina.")
@@ -2404,12 +2418,12 @@ card(config, "ⓘ  COMPATIBILITY", "Local Roblox effects are implemented. Forsak
 -- Native config profiles. No external UI library or network storage.
 do
     local http=game:GetService("HttpService")
-    local filename="SigmaSakenV2_CustomProfiles.json"
+    local filename="Velqorinsaken_CustomProfiles.json"
     local store={profiles={},active="",autoSave=false,autoLoad=false}
     local busy=false
     local generation=0
     if type(readfile)=="function" then
-        local ok,data=pcall(function() return http:JSONDecode(readfile(filename)) end)
+        local ok,data=pcall(function() return http:JSONDecode(settings.readSaved(filename)) end)
         if ok and type(data)=="table" and type(data.profiles)=="table" then
             store.profiles=data.profiles
             store.active=type(data.active)=="string" and data.active or ""
@@ -2588,7 +2602,7 @@ local refreshKeybindFilter = function() end
 -- Save/load is optional and relies on executor's local file APIs.
 -- ==========================================================================
 local HttpService = game:GetService("HttpService")
-local keybindFileName = "SigmaSakenV2_keybinds.json"
+local keybindFileName = "Velqorinsaken_keybinds.json"
 local searchText = ""
 
 local function refreshBindLabels()
@@ -2606,6 +2620,7 @@ local function refreshBindLabels()
 end
 
 local function bindKey(id, keyName)
+    if id=="Action:Config:Unload "..legacyBrand then id="Action:Config:Unload Velqorinsaken" end
     if not bindableRegistry[id] then return end
     if keyName ~= nil then
         local ok = pcall(function()
@@ -2642,7 +2657,7 @@ local function loadKeybinds()
         return
     end
     local ok, data = pcall(function()
-        return HttpService:JSONDecode(readfile(keybindFileName))
+        return HttpService:JSONDecode(settings.readSaved(keybindFileName))
     end)
     if not ok or type(data) ~= "table" then
         notify("No saved keybind configuration found")
@@ -2771,7 +2786,7 @@ connect(UIS.InputBegan,function(input,processed)
             local entry=bindableRegistry[id]
             if entry then
                 local ok,err=pcall(entry.perform)
-                if not ok then warn("Sigma keybind: "..tostring(err)) end
+                if not ok then warn("Velqorinsaken keybind: "..tostring(err)) end
             end
             break
         end
@@ -2781,7 +2796,7 @@ end)
 -- Restore automatically only when the executor exposes local file access.
 if type(readfile)=="function" then
     pcall(function()
-        local saved=HttpService:JSONDecode(readfile(keybindFileName))
+        local saved=HttpService:JSONDecode(settings.readSaved(keybindFileName))
         if type(saved)=="table" then
             for id,keyName in pairs(saved) do
                 if type(keyName)=="string" then bindKey(id,keyName) end
@@ -3467,7 +3482,7 @@ function Bindings.addFun(tab)
         local _,names=availableEmotes()
         if #names==0 then report("No native emotes exposed by this character.");return end
         report(table.concat(names,", "):sub(1,420))
-        print("[SigmaSaken V2] Available emotes: "..table.concat(names,", "))
+        print("[Velqorinsaken] Available emotes: "..table.concat(names,", "))
     end})
     tab:CreateInput({name="Emote Name",placeholder="Enter an available emote name",forgetState=true,
         callback=function(v) if type(v)=="string" then emoteName=v end end})
@@ -3762,7 +3777,7 @@ function Bindings.addCustomizeUI(tab,window)
         end
         local ok,err=pcall(function() window:ChangeTheme(theme) end)
         if not ok then
-            warn("SigmaSaken Customize UI: "..tostring(err))
+            warn("Velqorinsaken Customize UI: "..tostring(err))
             if updateControls then refresh() end
             return false
         end
@@ -3884,13 +3899,13 @@ do
     end
     local function newTools()
         local http = game:GetService("HttpService")
-        local file = "SigmaSakenV2_Tools.json"
+        local file = "Velqorinsaken_Tools.json"
         local saved = {note="", best=nil, es=false}
         local function validNote(value)
             return type(value)=="string" and #value<=1000 and utf8.len(value)~=nil
         end
         if type(readfile)=="function" then
-            local ok, data = pcall(function() return http:JSONDecode(readfile(file)) end)
+            local ok, data = pcall(function() return http:JSONDecode(settings.readSaved(file)) end)
             if ok and type(data)=="table" then
                 if validNote(data.note) then saved.note=data.note end
                 if type(data.best)=="number" and data.best>=1 and data.best<=10000 then
@@ -3925,7 +3940,7 @@ do
             return string.format("%s FPS   /   %s ms",fps or "--",lag or "--")
         end
         local root=make("ScreenGui",playerGui,{
-            Name="SigmaSakenTools",ResetOnSpawn=false,DisplayOrder=402,
+            Name="VelqorinsakenTools",ResetOnSpawn=false,DisplayOrder=402,
             ScreenInsets=Enum.ScreenInsets.CoreUISafeInsets,
             ZIndexBehavior=Enum.ZIndexBehavior.Sibling
         })
@@ -4409,12 +4424,12 @@ function Bindings.startRayfield(mode)
     local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
     assert(Rayfield, "Rayfield Gen2 did not load")
     local window = Rayfield:CreateWindow({
-        name="SigmaSaken V2", theme="default",
+        name="Velqorinsaken", theme="default",
         configuration={autoSave=false,autoLoad=false}
     })
     assert(window, "Rayfield window unavailable")
     settings.RayfieldWindow=window
-    settings.SigmaEnv.SigmaSakenRayfieldV2=window
+    settings.VelqorinsakenEnv.VelqorinsakenRayfield=window
     local tabs, syncing = {}, {}
     local names={"Home","Player","Player Extras","Combat","Visuals","Camera","World","HUD","Audio","Config"}
     for _, name in ipairs(names) do tabs[name]=window:CreateTab({name=name}) end
@@ -4458,7 +4473,7 @@ function Bindings.startRayfield(mode)
                 local entry=Bindings.registry["Toggle:"..key]
                 if entry then
                     local control=tab:CreateToggle({name=capture.title,description=capture.description,
-                        flag="SigmaV2_"..key,value=settings[key]==true,forgetState=true,
+                        flag="Velqorinsaken_"..key,value=settings[key]==true,forgetState=true,
                         callback=function(v)
                             if not syncing[key] and type(v)=="boolean" and settings[key]~=v then
                                 entry.perform()
@@ -4479,7 +4494,7 @@ function Bindings.startRayfield(mode)
                 local id=capture.page..":"..capture.title
                 local original=capture.apply
                 local control=tab:CreateSlider({name=capture.title,
-                    flag="SigmaV2_"..id,range={capture.minimum,capture.maximum},increment=1,
+                    flag="Velqorinsaken_"..id,range={capture.minimum,capture.maximum},increment=1,
                     value=capture.value or capture.initial,forgetState=true,
                     callback=function(v) if not syncing[id] and type(v)=="number" then
                          original(v);Bindings.uiFeedback(capture.title..": "..tostring(v))
@@ -4533,7 +4548,7 @@ function Bindings.startRayfield(mode)
                 if ok and Bindings.autoSave then Bindings.autoSave() end
             end
         end})
-    cfg:CreateButton({name="Hide to optional Sigma launcher",callback=hideMenu})
+    cfg:CreateButton({name="Hide to optional Velqorinsaken launcher",callback=hideMenu})
     Bindings.addScriptExtend(extension,window,mode)
     Bindings.addFun(funTab)
     Bindings.addPerformance(performanceTab,window)
@@ -4550,10 +4565,10 @@ function Bindings.launch()
     Bindings.reflow()
     local ok,err=pcall(function() Bindings.startRayfield(mode) end)
     if not ok then
-        warn("SigmaSaken: Rayfield failed: "..tostring(err))
+        warn("Velqorinsaken: Rayfield failed: "..tostring(err))
         if settings.RayfieldWindow then pcall(function() settings.RayfieldWindow:Unload() end) end
         settings.RayfieldWindow=nil
-        settings.SigmaEnv.SigmaSakenRayfieldV2=nil
+        settings.VelqorinsakenEnv.VelqorinsakenRayfield=nil
         isOpen=false
         showMenu()
         notify("Rayfield unavailable; using classic UI")
@@ -4566,4 +4581,4 @@ end
 
 -- Launch directly, using Rayfield's native loading and default appearance.
 Bindings.launch()
-print("SigmaSaken V2 Release 1.06 | Rayfield Gen2 Default | Made by xbolitas")
+print("Velqorinsaken Release 1.06 | Rayfield Gen2 Default | Made by xbolitas")
