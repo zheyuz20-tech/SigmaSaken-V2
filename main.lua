@@ -2090,29 +2090,126 @@ addAction(home, "Show controls", "Test the animated notification", function()
     notify("SigmaSaken V2 is ready")
 end)
 addAction(home, "Reset all local effects", "Restore the movement, camera and world", resetEverything)
-card(home, "COMPATIBILITY CHECK", "December 11, 2026 game publication confirmed via Roblox API. Detailed patch notes unavailable. Live compatibility is unverified.")
-addAction(home, "Compatibility report", "Check character readiness and client build; see console for details", function()
-    local c = player.Character
-    local h = c and c:FindFirstChildOfClass("Humanoid")
-    local r = c and c:FindFirstChild("HumanoidRootPart")
-    local report = "Place version: "..tostring(game.PlaceVersion)
-        .." | Character: "..tostring(c ~= nil)
-        .." | Humanoid: "..tostring(h ~= nil)
-        .." | Root: "..tostring(r ~= nil)
-        .." | Alive: "..tostring(h ~= nil and h.Health > 0)
-        .." | Touch: "..tostring(UIS.TouchEnabled)
-        .." | Animator: "..tostring(h ~= nil and h:FindFirstChildOfClass("Animator") ~= nil)
-        .." | Players folder: "..tostring(workspace:FindFirstChild("Players") ~= nil)
-        .." | Camera: "..tostring(workspace.CurrentCamera ~= nil)
-    local rs=game:GetService("ReplicatedStorage")
-    local modules=rs:FindFirstChild("Modules")
-    local network=modules and modules:FindFirstChild("Network")
-    local remote=network and network:FindFirstChild("RemoteEvent")
-    report=report.." | Existing ability remote: "..tostring(remote~=nil and remote:IsA("RemoteEvent"))
-    print("[SigmaSaken V2 1.06] "..report)
-    print("[SigmaSaken V2] Object checks only; ability responses and server compatibility are untested.")
-    notify(settings.characterReady() and "Character ready - see console" or "Character not ready - see console")
-end)
+-- Forsaken update status: server builds and public publication times are separate.
+-- Do not infer compatibility from a date, and never execute downloaded metadata.
+do
+    local universe, rootPlace = 6331902150, 18687417158
+    local api = "https://games.roblox.com/v1/games?universeIds=6331902150"
+    local verified = "2026-12-31T06:51:58.211Z" -- Roblox Games API snapshot
+    local http = game:GetService("HttpService")
+    local place = game.PlaceId
+    local version = game.PlaceVersion
+    local isForsaken = game.GameId == universe or place == rootPlace
+    local file = "SigmaSakenV2_ForsakenVersion.json"
+    local storageKey = "SigmaSakenV2LocalVersions"
+    local warning, previous, highest, state, localOnly
+    local checking = false
+    local function positive(n)
+        return type(n)=="number" and n>0 and n<1e12 and n==math.floor(n)
+    end
+    local function valid(record)
+        return type(record)=="table" and record.place==place and positive(record.last)
+            and positive(record.max) and record.max>=record.last
+    end
+    if not isForsaken then
+        state="Not a Forsaken server"
+    elseif not positive(version) or not positive(place) then
+        state="Server build unavailable"
+    else
+        local key=tostring(place)
+        local cache=settings.SigmaEnv[storageKey]
+        if type(cache)~="table" then cache={} end
+        local old=cache[key]
+        if not valid(old) and type(readfile)=="function" then
+            local ok,data=pcall(function() return http:JSONDecode(readfile(file)) end)
+            if ok and valid(data) then old=data end
+        end
+        if valid(old) then previous,highest=old.last,old.max end
+        if not previous then
+            state="First check"
+        elseif version>highest then
+            state="New build (was "..highest..")"
+            warning="Forsaken: new build "..version.." (was "..highest.."). Not tested."
+        elseif version<highest then
+            state="Older server (seen "..highest..")"
+            if version~=previous then warning="Older server: "..version..". Seen: "..highest end
+        elseif previous~=version then
+            state="Back to build "..version
+        else
+            state="Same build"
+        end
+        highest=math.max(version,highest or version)
+        local record={place=place,last=version,max=highest}
+        cache[key]=record
+        settings.SigmaEnv[storageKey]=cache
+        localOnly=true
+        if type(readfile)=="function" and type(writefile)=="function" then
+            local ok,saved=pcall(function()
+                local bytes=http:JSONEncode(record)
+                if not valid(old) or previous~=version then writefile(file,bytes) end
+                local stored=http:JSONDecode(readfile(file))
+                return valid(stored) and stored.last==version and stored.max==highest
+            end)
+            localOnly=not ok or not saved
+        end
+        if localOnly then state=state.." (session only)" end
+    end
+    local function announce(title,message)
+        if not mainGui.Parent then return end
+        local window=settings.RayfieldWindow
+        if window and pcall(function() window:Notify({title=title,content=message,duration=6}) end) then return end
+        notify(message)
+    end
+    local function publishedLabel()
+        return verified:sub(1,10).." "..verified:sub(12,16).." UTC"
+    end
+    local function parsePublication(raw)
+        if type(raw)~="string" or #raw>65536 then return end
+        local body=http:JSONDecode(raw)
+        local item=body.data[1]
+        if item.id~=universe or item.rootPlaceId~=rootPlace or type(item.updated)~="string" then return end
+        local date=item.updated
+        if not date:match("^%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d%.?%d*Z$") or #date>31 then return end
+        if not DateTime.fromIsoDate(date) then return end
+        if date:sub(1,19)<verified:sub(1,19) then return end
+        return date
+    end
+    local function checkPublication()
+        if checking then return end
+        checking=true
+        task.spawn(function()
+            local ok,date=pcall(function()
+                return parsePublication(game:HttpGet(api))
+            end)
+            checking=false
+            if not mainGui.Parent then return end
+            if not ok or not date then
+                announce("Roblox unavailable","Last verified: "..publishedLabel())
+                return
+            end
+            local changed=date:sub(1,19)>verified:sub(1,19)
+            verified=date
+            announce(changed and "New publication" or "Roblox publication",
+                publishedLabel().." | Server compatibility untested")
+        end)
+    end
+    local short=highest and ("Build "..version.." | "..state) or state
+    card(home,"Forsaken | Server",short..". Compatibility untested.")
+    addAction(home,"Check Roblox updates","Release snapshot: "..publishedLabel()..". Tap to refresh.",checkPublication)
+    addAction(home,"Compatibility report","Server build, camera and character status",function()
+        local c=player.Character
+        local h=c and c:FindFirstChildOfClass("Humanoid")
+        local cam=workspace.CurrentCamera
+        local status=h and (h.Health>0 and "Alive" or "Respawning") or "Waiting for character"
+        local report=short.." | "..status.." | Camera: "..(cam and "ready" or "waiting")
+        print("[SigmaSaken V2 1.06] "..report.." | Place: "..tostring(place)
+            .." | Published: "..publishedLabel().." | Compatibility untested")
+        announce("Server status",report)
+    end)
+    function Bindings.announceVersion()
+        if warning then announce("Forsaken",warning); warning=nil end
+    end
+end
 
 -- PLAYER
 card(playerPage, "◉  PLAYER", "Simple controls: sprint speed and stamina. Server restrictions may override changes.")
@@ -2137,7 +2234,7 @@ addToggle(pages["Player Extras"], "No Sit", "Automatically stand when seated", "
 addToggle(pages["Player Extras"], "Auto Rotate", "Turn your character towards movement", "AutoRotate", function(on)
     if getHumanoid() then humanoid.AutoRotate = on end
 end)
-addAction(pages["Player Extras"], "Stamina diagnostic", "Detailed compatibility check for current Forsaken update", function()
+addAction(pages["Player Extras"], "Stamina diagnostic", "Show local stamina diagnostic details", function()
     local alreadyEnabled = settings.Stamina
     if not alreadyEnabled then
         notify("Turn on Infinite Stamina first, then run diagnostic")
@@ -4572,6 +4669,7 @@ function Bindings.launch()
         showMenu()
         notify("Rayfield unavailable; using classic UI")
     end
+    task.defer(Bindings.announceVersion)
     if not settings.CustomAutoLoaded then
         settings.CustomAutoLoaded=true
         if Bindings.autoLoad then Bindings.autoLoad() end
